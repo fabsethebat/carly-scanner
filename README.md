@@ -69,6 +69,41 @@ Vigtige flag:
 Rå-konsollen nederst viser **hver** kommando sendt (→) og svaret (←) med
 latenstid. Blokerede kommandoer vises med rødt ✖.
 
+## BMW (fase 2) — UVERIFICERET
+
+Fanen **4 BMW** (eller `dump --bmw`) adresserer E-seriens D-CAN-moduler: tester 0x6F1,
+modul-adresse som ISO-TP extended address (`ATCEA`), svar på 0x600+adresse.
+
+- `s` hurtig-scan (9 kandidat-adresser) · `S` fuld scan 0x00–0x7F · `m` læs fejlhukommelse
+- Fejlkoder læses med UDS 0x19 02, med fallback til KWP2000 0x18 (ældre E-moduler).
+- **Alt BMW-specifikt er markeret UVERIFICERET**: modulnavne, adresser, KWP-statusbits.
+  BMW-fejlkoder vises kun som hex + rå bytes — programmet har ingen BMW-fejltekster.
+- D-CAN findes på OBD-stikket fra **03/2007**. Svarer ingen moduler på en ældre E87, er
+  det sandsynligvis årsagen (generisk OBD virker stadig).
+- Service/CBS-reset, kodning m.m. er **ikke implementeret** (kræver writes).
+
+Bekræft et modulnavn ved at sammenligne med et kendt værktøj, og flyt det så fra
+`CANDIDATES` til `VERIFIED` i `carly_scanner/profiles/bmw/modules.py`.
+
+## Hastighed
+
+`python -m carly_scanner bench` (mock, 30 ms rundtur, 12 PIDs): naiv polling 1,0 Hz →
+batching 6,2 Hz → batching + kalibreret ELM-svartælle-ciffer 16,5 Hz.
+PID-support caches pr. ECU, og ATSH/ATCEA/ATCRA/flow-control-tilstand caches så der
+ikke sendes overflødige AT-kommandoer.
+
+## Fejlfinding
+
+| Symptom | Prøv |
+|---|---|
+| `no Carly/ELM BLE adapter found` | Tænding på? Carly-appen lukket? `bluetoothctl power on`, `scan-ble` |
+| `BLE scan failed … bluetoothctl` | Bluetooth er slukket / bluetoothd kører ikke |
+| `NO DATA` på alt | Tænding ON; prøv `--protocol auto` |
+| Timeouts i konsollen | Kør `dump` og send rå-konsollen / sessionsloggen med |
+| BMW: 0 moduler | Bil før 03/2007 (ingen D-CAN), eller adapterens firmware håndterer ikke `ATCEA` |
+
+Sessionslogs (JSONL) ligger i `~/.local/share/carly_scanner/sessions/` og kan browses i fanen **5 Logs**.
+
 ## Sikkerhed (read-only)
 
 Alt der sendes til adapteren går gennem `core/safety.py`, som er en **whitelist**:

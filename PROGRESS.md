@@ -1,5 +1,47 @@
 # PROGRESS — Carly BMW OBD scanner
 
+## RESUMÉ (læs dette først)
+
+**Status:** Fase 1 + 2 bygget, 3 fejlsøgningsrunder gennemført. **155 tests passerer**,
+ruff + mypy rene. Intet er kørt mod rigtig adapter (som aftalt).
+
+**Start:** `cd ~/Work/carly && .venv/bin/python -m carly_scanner` (mock) — se README for
+`--ble`. Anbefalet første test i bilen, i denne rækkefølge:
+1. `.venv/bin/python -m carly_scanner scan-ble` — finder den adapteren?
+2. `.venv/bin/python -m carly_scanner dump --ble` — headless; viser VIN, PIDs, DTC'er.
+3. `.venv/bin/python -m carly_scanner dump --ble --bmw` — tester D-CAN-adresseringen.
+4. `.venv/bin/python -m carly_scanner --ble` — TUI'en.
+Hvis noget fejler: sessionsloggen (`~/.local/share/carly_scanner/sessions/`) + rå-konsollen
+indeholder hver byte sendt/modtaget.
+
+**⚠ `carly_elm.py` fandtes ikke** (heller ikke `~/Work/carly`). BLE-transporten er skrevet
+fra bunden ud fra dine parametre og kun testet mod en falsk Bleak-klient.
+
+### Stubs (IKKE IMPLEMENTERET — kræver test + backup) — 4
+Service/CBS-reset · kodning (skriv) · kode-backup · adaptions-reset (`profiles/bmw/stubs.py`).
+
+### UVERIFICERET — 7 punkter
+1. BLE-transporten mod den rigtige Carly-adapter (UUID'er, write-without-response, 20-byte chunks).
+2. ELM-svartælle-cifferets adfærd på multi-frame-svar → kalibreres automatisk ved connect
+   (se konsollen: "count digit OK…" / "…only used for single-frame").
+3. BMW D-CAN-adressering via `ATCEA` + custom flow control på Carly-firmwaren.
+4. Alle 9 kandidat-modulnavne/-adresser (`profiles/bmw/modules.py`).
+5. KWP2000-DTC-statusbyte-betydning (vises kun rå).
+6. BMW-fejlkodetekster: findes ikke i programmet — kun hex + rå bytes.
+7. Om din E87 overhovedet har D-CAN på OBD-stikket (først fra 03/2007).
+
+### Anbefalet næste skridt
+1. Kør test-rækkefølgen ovenfor og gem sessionsloggen.
+2. Virker `dump --bmw`: sammenlign modulliste/fejlkoder med Carly-appen og flyt bekræftede
+   moduler til `VERIFIED` i `modules.py`.
+3. Virker `ATCEA` ikke: alternativet er rå CAN (`ATCAF0`) med egen ISO-TP — kræver at
+   sikkerhedsvagten udvides med en service-kontrol på rå frames (er bevidst blokeret nu).
+4. Derefter evt. UDS 0x22-DID'er (læsning) — kun med DID'er der kan verificeres.
+
+### Push-notifikationer
+Emne: `fp-carly-build-9f3k2x` (uændret, så dit abonnement virker).
+
+---
 ## TODO (autonom natkørsel)
 - [x] 0. Projektopsætning (pyproject, venv, git, LICENSE)
 - [x] 1. Transport-lag: base, mock_elm, carly_ble, generic_elm (serial/TCP)
@@ -12,8 +54,8 @@
 - [x] 8. Textual TUI: status, live data, DTC, log, rå-konsol, ryd-DTC m. bekræftelse
 - [x] 9. Fase 2: core/uds.py (0x10/0x19/0x22, read-only) + KWP2000-læsning
 - [x] 10. Fase 2: profiles/bmw (D-CAN adressering, modul-scan, multi-modul DTC, stubs)
-- [~] 11. README, LICENSE (fase 1-version skrevet)
-- [ ] 12. Selv-fejlsøgningsrunder (tests, ruff, mypy, review, profilering)
+- [x] 11. README, LICENSE
+- [x] 12. Selv-fejlsøgningsrunder (tests, ruff, mypy, review, profilering)
 
 ## Log
 
@@ -138,3 +180,9 @@ Fundet → rettet:
 - Nye tests mod en falsk Bleak-klient der bygger bro til mock-ELM'en: scan-rangering,
   ≤20-byte skrivninger, fuld session over "GATT", disconnect midt i en kommando.
 Tests: 155 grønne. ruff + mypy rene.
+
+### Afslutning
+- Tre runder: runde 1 fandt 6 problemer, runde 2 fandt 2 (genforbindelse) + profilering,
+  runde 3 fandt 1 sikkerhedsbypass + 4 BLE-hærdninger. En sidste gennemgang fandt kun
+  CLI-validering af `--protocol`. Stoppet her for ikke at omskrive kode der virker.
+- Endelig: 155 tests grønne (kørt gentagne gange, ingen flaky), ruff + mypy rene.
