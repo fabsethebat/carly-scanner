@@ -276,7 +276,7 @@ class ScannerApp(App[None]):
             return
         self.connected = True
         self._status_extra = ""
-        self._build_gauges()
+        await self._build_gauges()
         self._render_vehicle()
         self.poll_worker()
         self.diag_worker()
@@ -294,8 +294,9 @@ class ScannerApp(App[None]):
         """Hook for subclasses / phase-2 features."""
 
     def action_reconnect(self) -> None:
-        self.workers.cancel_group(self, "poll")
         self.connected = False
+        for group in ("poll", "diag", "bmw", "connect"):
+            self.workers.cancel_group(self, group)
 
         async def _go() -> None:
             with contextlib.suppress(Exception):
@@ -304,11 +305,11 @@ class ScannerApp(App[None]):
 
         self.run_worker(_go(), group="reconnect")
 
-    def _build_gauges(self) -> None:
+    async def _build_gauges(self) -> None:
         grid = self.query_one("#gauges", Grid)
-        grid.remove_children()
+        await grid.remove_children()  # must finish before re-mounting the same ids
         self._gauges = {p: Gauge(p) for p in self.scanner.gauge_pids()}
-        grid.mount_all(self._gauges.values())
+        await grid.mount_all(self._gauges.values())
         lt = self.query_one("#live-table", DataTable)
         lt.clear()
         self._table_rows = set()

@@ -99,3 +99,24 @@ Fundet → rettet:
    funktionel header → nu `ATSH DB33F1`. Ikke-CAN sender ikke længere ATSH7DF.
 6. ATZ-timeout fik connect til at fejle → fallback til ATWS.
 Tests: 143 grønne, ruff + mypy rene.
+
+### Runde 2 — profilering + genforbindelse
+Profilering (`python -m carly_scanner bench`, mock: 30 ms rundtur, 50 ms ELM-tail-wait,
+12 live-PIDs):
+
+| Variant | ms/cyklus | Hz | kmd/cyklus |
+|---|---:|---:|---:|
+| Naiv: 1 PID pr. forespørgsel, intet tælle-ciffer (FØR) | 964 | 1.0 | 12 |
+| Batch ≤6 PIDs, ciffer kun på single-frame | 161 | 6.2 | 2 |
+| Batch + kalibreret tælle-ciffer (EFTER) | 61 | 16.5 | 2 |
+
+→ **~16× hurtigere** live-data. Værts-CPU (parse + afkodning + mock) er 0,7 ms/cyklus —
+ubetydelig; flaskehalsen er udelukkende bus/BLE-rundture, så der er ikke mere at hente
+host-side. ATSH/ATCEA/ATCRA/ATFC*/ATST-cache betyder 0 ekstra AT-rundture i steady state.
+
+Fundet → rettet:
+- **Genforbindelse (ctrl+r) crashede** med `DuplicateIds` (gauges blev monteret før de
+  gamle var fjernet). → `await remove_children()` før `mount_all`. Test tilføjet.
+- Genforbindelse annullerede kun poll-workeren; en igangværende DTC-/BMW-læsning ramte
+  den lukkede transport. → alle adapter-workers annulleres før lukning.
+- Testsuiten kørt 3× i træk uden flaky fejl.

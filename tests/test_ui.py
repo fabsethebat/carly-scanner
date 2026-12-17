@@ -76,3 +76,18 @@ async def test_tui_survives_unexpected_errors(tmp_path):
         hz_before = app._poll_hz
         await asyncio.sleep(1.0)
         assert app.is_running and app._poll_hz != hz_before  # live polling recovered
+
+
+async def test_tui_reconnect(tmp_path):
+    app = ScannerApp(Scanner(MockElm(), log_dir=tmp_path))
+    async with app.run_test(size=(140, 45)) as pilot:
+        assert await _wait(lambda: app.connected and app._poll_hz > 0)
+        for _ in range(2):
+            await pilot.press("ctrl+r")
+            await asyncio.sleep(0.3)
+            assert await _wait(lambda: app.connected)
+        await asyncio.sleep(0.5)
+        assert app.is_running
+        errors = [e.text for e in app.scanner.raw.entries if e.kind == "error"]
+        assert errors == []
+        assert len(app.query("Gauge")) == len(app.scanner.gauge_pids())
