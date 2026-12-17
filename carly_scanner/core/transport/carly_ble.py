@@ -91,7 +91,7 @@ class CarlyBleTransport(Transport):
         self._feed(bytes(data))
 
     def _on_disconnect(self, _client: object) -> None:
-        self._closed = True
+        self._mark_closed()
         for cb in list(self.on_disconnect):
             try:
                 cb()

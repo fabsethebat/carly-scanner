@@ -74,3 +74,14 @@ def test_extended_addressing():
 def test_garbage_line_is_error_not_crash():
     r = parse_response("7E8 04 41 0C ZZ\r")
     assert r.errors and not r.messages
+
+
+def test_extended_addressing_when_adapter_already_stripped_f1():
+    raw = "612 10 0A 59 02 FF 93 00 00\r612 21 09 93 11 00 01 55 55\r"
+    r = parse_response(raw, ext_addressing=True)
+    assert r.messages[0].data == bytes.fromhex("5902FF93000009931100")
+
+
+def test_truncated_single_frame_is_error():
+    r = parse_response("7E8 06 41 0C 1A\r")
+    assert r.errors and not r.messages

@@ -202,8 +202,13 @@ class Session:
         return self.info
 
     async def initialize(self) -> None:
-        reset = await self.at("ATZ", timeout=4.0)
-        self.info.elm_version = reset.replace("ATZ", "").strip() or "?"
+        try:
+            reset = await self.at("ATZ", timeout=4.0)
+        except TransportError:
+            # Some clones answer ATZ slowly or garble it; a warm start + ATI is enough.
+            self.raw.add("info", "ATZ timed out — trying ATWS")
+            reset = await self.at("ATWS", timeout=4.0)
+        self.info.elm_version = reset.replace("ATZ", "").replace("ATWS", "").strip() or "?"
         for c in ("ATE0", "ATL0", "ATS0", "ATH1", "ATAT1"):
             r = await self.at(c)
             if "OK" not in r:
@@ -311,7 +316,10 @@ class Session:
         await self.set_ext_address(None)
         await self.set_receive_filter(None)
         await self.set_flow_control(None)
-        await self.set_header("7DF")
+        if self.info.protocol is not None and self.info.protocol < 6:
+            return  # non-CAN: keep the ELM's default functional header
+        # 29-bit: ATSH sets the low 3 bytes; priority 0x18 is the ELM default (ATCP).
+        await self.set_header("DB33F1" if self.header_len == 8 else "7DF")
 
     # -- requests ----------------------------------------------------------
     async def request(

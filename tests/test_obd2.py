@@ -111,8 +111,8 @@ async def test_batching_six_per_request(session, mock):
     assert {v.pid for v in vals} == set(pids)
     obd_cmds = [c for c in mock.sent if not c.startswith("AT")]
     assert len(obd_cmds) == 2  # 6 + 2
-    # only the DME supports these → response count digit "1" appended
-    assert all(c.endswith("1") and len(c) % 2 == 1 for c in obd_cmds)
+    # uncalibrated: multi-frame answer → no count digit; single-frame answer → "1"
+    assert obd_cmds == ["0104050C0D0F10", "0111421"]
 
 
 async def test_dtcs_freeze_vin(session):
@@ -130,3 +130,35 @@ async def test_dtcs_freeze_vin(session):
     vi = await obd.vehicle_info()
     assert vi.vin == "MOCK0VIN000E87001"
     assert vi.calibration_ids == ["MOCKCAL000000001"]
+
+
+async def test_count_digit_calibration_messages(session, mock):
+    obd = Obd2(session)
+    await obd.discover_pids()
+    assert await obd.calibrate_count_digit() is True
+    mock.sent.clear()
+    await obd.read_pids([0x04, 0x05, 0x0C, 0x0D, 0x0F, 0x10])
+    assert next(c for c in mock.sent if not c.startswith("AT")).endswith("1")
+
+
+async def test_count_digit_calibration_frames():
+    from carly_scanner.core.session import Session
+    from carly_scanner.core.transport.mock_elm import MockElm
+
+    m = MockElm(count_mode="frames")
+    s = Session(m)
+    await s.connect()
+    obd = Obd2(s)
+    await obd.discover_pids()
+    assert await obd.calibrate_count_digit() is False
+    m.sent.clear()
+    pids = [0x04, 0x05, 0x0C, 0x0D, 0x0F, 0x10]
+    vals = await obd.read_pids(pids)
+    assert {v.pid for v in vals} == set(pids)  # nothing truncated
+    cmds = [c for c in m.sent if not c.startswith("AT")]
+    assert cmds == ["010405000C0D0F10"[:2] + "04050C0D0F10"]  # no count digit
+    # single-frame answers still get the digit
+    m.sent.clear()
+    await obd.read_pids([0x0D])
+    assert [c for c in m.sent if not c.startswith("AT")] == ["010D1"]
+    await s.close()

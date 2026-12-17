@@ -37,7 +37,7 @@ class TcpElmTransport(Transport):
         while True:
             data = await self._reader.read(4096)
             if not data:
-                self._closed = True
+                self._mark_closed()
                 return
             self._feed(data)
 
@@ -92,7 +92,7 @@ class SerialElmTransport(Transport):
             try:
                 data = self._ser.read(256)
             except Exception:
-                self._closed = True
+                self._loop.call_soon_threadsafe(self._mark_closed)
                 return
             if data:
                 self._loop.call_soon_threadsafe(self._feed, data)

@@ -53,3 +53,26 @@ async def test_tui_bmw_tab(tmp_path):
         await pilot.press("m")
         assert await _wait(lambda: app.query_one("#bmw-dtc-table", DataTable).row_count >= 6)
         assert not app.paused  # live polling resumed afterwards
+
+
+async def test_tui_survives_unexpected_errors(tmp_path):
+    sc = Scanner(MockElm(), log_dir=tmp_path)
+    app = ScannerApp(sc)
+    async with app.run_test(size=(140, 45)) as pilot:
+        assert await _wait(lambda: app.connected and app._poll_hz > 0)
+
+        async def boom(*_a, **_k):
+            raise RuntimeError("garbled adapter data")
+
+        sc.full_scan = boom  # type: ignore[method-assign]
+        orig = sc.read_live
+        sc.read_live = boom  # type: ignore[method-assign]
+        await pilot.press("r")
+        await asyncio.sleep(0.8)
+        assert app.is_running
+        errors = [e.text for e in sc.raw.entries if e.kind == "error"]
+        assert any("garbled" in t for t in errors)
+        sc.read_live = orig  # type: ignore[method-assign]
+        hz_before = app._poll_hz
+        await asyncio.sleep(1.0)
+        assert app.is_running and app._poll_hz != hz_before  # live polling recovered

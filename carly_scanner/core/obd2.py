@@ -203,6 +203,12 @@ _PIDS: list[Pid] = [
 PIDS: dict[int, Pid] = {p.pid: p for p in _PIDS}
 SUPPORT_PIDS = (0x00, 0x20, 0x40, 0x60, 0x80, 0xA0, 0xC0)
 
+
+def _response_len(pids: list[int]) -> int:
+    """Bytes in a mode-01 answer to these PIDs (service byte + pid + data each)."""
+    return 1 + sum(1 + PIDS[p].size for p in pids if p in PIDS)
+
+
 # ---------------------------------------------------------------------------
 # Value objects
 # ---------------------------------------------------------------------------
@@ -368,6 +374,9 @@ class Obd2:
         self.s = session
         self.supported: dict[int, set[int]] = {}  # ecu can_id -> supported mode-01 PIDs
         self.ecus: list[int] = []
+        # Whether the ELM's response-count digit is safe for *multi-frame* answers.
+        # None = not calibrated → only used when the answer fits one CAN frame.
+        self.count_multiframe_ok: bool | None = None
 
     @property
     def is_can(self) -> bool:
@@ -415,7 +424,43 @@ class Obd2:
         if not self.supported:
             return None
         n = sum(1 for sup in self.supported.values() if any(p in sup for p in pids))
-        return n or None
+        if not n:
+            return None
+        if self.count_multiframe_ok is not True and _response_len(pids) > 7:
+            return None  # not proven safe: the ELM might count frames, not messages
+        return n
+
+    async def calibrate_count_digit(self) -> bool | None:
+        """Find out (read-only) whether the ELM's count digit counts whole ISO-TP
+        messages. Sends one multi-frame mode-01 request answered by a single ECU
+        with count '1' and checks the answer arrived complete."""
+        if not self.supported:
+            return None
+        counts: dict[int, int] = {}
+        for sup in self.supported.values():
+            for p in sup:
+                counts[p] = counts.get(p, 0) + 1
+        single = sorted(
+            p
+            for p, c in counts.items()
+            if c == 1 and p in PIDS and p not in SUPPORT_PIDS and PIDS[p].live
+        )
+        pids = single[: self.MAX_PIDS_PER_REQUEST]
+        if _response_len(pids) <= 7:
+            return None  # can't build a multi-frame test; stay conservative
+        async with self.s.transaction():
+            await self.s.obd_addressing()
+            res = await self.s.request(bytes([0x01, *pids]), expect=1)
+        msgs = [m for m in res.messages if m.data[:1] == b"\x41"]
+        ok = len(msgs) == 1 and msgs[0].complete and not res.errors
+        self.count_multiframe_ok = ok
+        self.s.raw.add(
+            "info",
+            "count digit OK for multi-frame answers"
+            if ok
+            else "count digit cuts multi-frame answers → only used for single-frame answers",
+        )
+        return ok
 
     async def read_pids(self, pids: list[int]) -> list[PidValue]:
         """Read PIDs, batching up to 6 per request (sizes must be known)."""

@@ -23,7 +23,7 @@ from carly_scanner.core.obd2 import (
 )
 from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import RawLog, Session, SessionInfo
-from carly_scanner.core.transport.base import Transport
+from carly_scanner.core.transport.base import Transport, TransportError
 from carly_scanner.data.dtc_generic import describe
 from carly_scanner.profiles.bmw import BmwDcan, ModuleDtcs, ModuleProbe
 from carly_scanner.profiles.bmw.modules import FULL_SCAN, QUICK_SCAN
@@ -122,6 +122,10 @@ class Scanner:
             self.log = SessionLog(self.log_dir, transport=self.transport.name)
         info = await self.session.connect()
         await self.obd.discover_pids()
+        try:
+            await self.obd.calibrate_count_digit()
+        except TransportError as e:
+            self.raw.add("error", f"count-digit calibration failed: {e}")
         try:
             self.vehicle = await self.obd.vehicle_info()
         except BlockedCommand:

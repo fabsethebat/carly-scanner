@@ -322,11 +322,15 @@ class MockElm(Transport):
         tail_wait: float = 0.0,
         chunk: int = 20,
         vehicle: MockVehicle | None = None,
+        count_mode: str = "messages",
     ) -> None:
         super().__init__()
         self.latency = latency  # per-request bus round trip
         self.tail_wait = tail_wait  # ELM waiting for more ECUs when no count digit given
         self.chunk = chunk  # emulate BLE notification size
+        # How the response-count digit is interpreted: whole ISO-TP "messages",
+        # or raw CAN "frames" (would truncate multi-frame answers).
+        self.count_mode = count_mode
         self.vehicle = vehicle or MockVehicle()
         self.state = _ElmState()
         self.inbox = bytearray()
@@ -486,14 +490,17 @@ class MockElm(Transport):
                     r = v.obd(ecu, req)
                     if r is not None:
                         replies.append((ecu.tx_id, r, None))
-        if count:
+        if count and self.count_mode == "messages":
             replies = replies[:count]
         if not replies:
             return [*prefix, "NO DATA"]
         out = list(prefix)
+        frames: list[str] = []
         for can_id, payload, ext in replies:
-            out.extend(self._frames(can_id, payload, ext))
-        return out
+            frames.extend(self._frames(can_id, payload, ext))
+        if count and self.count_mode == "frames":
+            frames = frames[:count]
+        return out + frames
 
     def _fmt(self, bs: bytes) -> str:
         return (" " if self.state.spaces else "").join(f"{b:02X}" for b in bs)

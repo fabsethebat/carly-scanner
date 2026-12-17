@@ -48,6 +48,11 @@ class Transport(ABC):
             self._buf.extend(data)
             self._data_event.set()
 
+    def _mark_closed(self) -> None:
+        """Subclasses call this when the link drops; wakes any waiting reader."""
+        self._closed = True
+        self._data_event.set()
+
     def discard_input(self) -> bytes:
         """Drop anything buffered (stale bytes from a previous timeout)."""
         stale = bytes(self._buf)
@@ -65,6 +70,8 @@ class Transport(ABC):
         loop = asyncio.get_running_loop()
         deadline = loop.time() + timeout
         while True:
+            if self._closed and PROMPT not in self._buf:
+                raise TransportError(f"{self.name}: connection closed")
             idx = self._buf.find(PROMPT)
             if idx >= 0:
                 out = bytes(self._buf[:idx])

@@ -79,3 +79,23 @@
   adresseringen mod Carly-adapteren (især om ATCEA + custom FC virker på dens firmware),
   KWP-statusbyte-betydning, alle BMW DTC-tekster (vises aldrig — kun hex).
 - Tests: 136 grønne. ruff + mypy rene.
+
+## Selv-fejlsøgning
+
+### Runde 1 — frisk kritisk gennemlæsning (session, BLE, parser, UI-workers)
+Fundet → rettet:
+1. **TUI kunne crashe** på enhver uventet exception i en worker (Textual `exit_on_error=True`).
+   → alle workers `exit_on_error=False` + central `on_worker_state_changed` (fejl vises i
+   konsol + notifikation); live-poll fanger alt og fortsætter. Test: injicerer fejl, app overlever.
+2. **BLE-/TCP-/seriel-disconnect** fik læseren til at vente hele timeouten.
+   → `Transport._mark_closed()` vækker ventende læsere; fejler nu straks. Test tilføjet.
+3. **ELM-svartælle-ciffer på multi-frame-svar** (uvist om ELM tæller beskeder eller frames —
+   tæller den frames, ville 6-PID-batches blive klippet på rigtig hardware).
+   → bruges nu kun på single-frame-svar, medmindre en read-only kalibrering ved connect
+   beviser at multi-frame er sikker. Mock kan simulere begge adfærder; begge testet.
+4. **Ext-adressering**: parser fjernede blindt første byte. → fjernes kun hvis den er 0xF1
+   (en PCI-byte kan aldrig starte med 0xF) — virker uanset om ELM'en viser byten.
+5. Afkortet single frame blev returneret som gyldig → nu fejl. 29-bit CAN brugte 7DF som
+   funktionel header → nu `ATSH DB33F1`. Ikke-CAN sender ikke længere ATSH7DF.
+6. ATZ-timeout fik connect til at fejle → fallback til ATWS.
+Tests: 143 grønne, ruff + mypy rene.

@@ -33,6 +33,9 @@ ELM_ERRORS = (
 _NOISE_PREFIXES = ("SEARCHING", "BUS INIT", "OK")
 
 
+TESTER_ADDRESS = 0xF1
+
+
 class IsoTpError(Exception):
     pass
 
@@ -133,6 +136,8 @@ class _Assembler:
                 ln = frame[1]
                 self.done.append(bytes(frame[2 : 2 + ln]))
             else:
+                if ln > len(frame) - 1:
+                    raise IsoTpError(f"single frame truncated ({len(frame) - 1}/{ln})")
                 self.done.append(bytes(frame[1 : 1 + ln]))
         elif pci == 1:  # first frame
             if len(frame) < 2:
@@ -196,7 +201,10 @@ def parse_response(
                 res.errors.append(str(e))
                 continue
             key = hdr or "?"
-            if ext_addressing and frame:
+            # Strip the extended-address byte only if it is there: it is the tester
+            # address 0xF1 in replies, and a PCI byte can never start with 0xF.
+            # Robust whether or not the adapter already removed it from the display.
+            if ext_addressing and frame and frame[0] == TESTER_ADDRESS:
                 ext[key] = frame[0]
                 frame = frame[1:]
             if key not in asm:

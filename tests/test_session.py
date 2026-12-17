@@ -96,3 +96,26 @@ async def test_pretty_console(session):
     await session.request(b"\x01\x0d")
     rx = [e.text for e in session.raw.entries if e.kind == "rx"][-1]
     assert rx.startswith("7E8 03 41 0D")
+
+
+async def test_closed_link_fails_fast():
+    m = SilentMock("0105")
+    s = Session(m, timeout=5.0)
+    await s.connect()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.05, m._mark_closed)
+    t0 = loop.time()
+    with pytest.raises(TransportError):
+        await s.command("0105")
+    assert loop.time() - t0 < 1.0
+
+
+async def test_29bit_functional_header():
+    m = MockElm()
+    s = Session(m)
+    await s.connect()
+    s.header_len = 8
+    s._header = None
+    await s.obd_addressing()
+    assert "ATSHDB33F1" in m.sent
+    await s.close()

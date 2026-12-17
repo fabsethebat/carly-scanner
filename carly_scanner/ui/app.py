@@ -24,6 +24,7 @@ from textual.widgets import (
     TabbedContent,
     TabPane,
 )
+from textual.worker import Worker, WorkerState
 
 from carly_scanner.core.logstore import list_sessions, read_session, summarize
 from carly_scanner.core.obd2 import PIDS
@@ -262,7 +263,7 @@ class ScannerApp(App[None]):
         st.update("  │  ".join(p for p in parts if p))
 
     # -- connection ----------------------------------------------------------
-    @work(exclusive=True, group="connect")
+    @work(exclusive=True, exit_on_error=False, group="connect")
     async def connect_worker(self) -> None:
         self._status_extra = "forbinder…"
         try:
@@ -280,6 +281,14 @@ class ScannerApp(App[None]):
         self.poll_worker()
         self.diag_worker()
         self.on_connected()
+
+    def on_worker_state_changed(self, event: Worker.StateChanged) -> None:
+        """Workers run with exit_on_error=False; surface failures instead of crashing."""
+        if event.state == WorkerState.ERROR:
+            err = event.worker.error
+            msg = f"{type(err).__name__}: {err}"
+            self.scanner.raw.add("error", f"{event.worker.name}: {msg}")
+            self.notify(msg, title="Uventet fejl (se konsol)", severity="error", timeout=8)
 
     def on_connected(self) -> None:
         """Hook for subclasses / phase-2 features."""
@@ -308,7 +317,7 @@ class ScannerApp(App[None]):
             self._table_rows.add(p)
 
     # -- live polling --------------------------------------------------------
-    @work(exclusive=True, group="poll")
+    @work(exclusive=True, exit_on_error=False, group="poll")
     async def poll_worker(self) -> None:
         quiet_raw.set(True)  # tag this task's traffic so the console can filter it
         gauges = list(self._gauges)
@@ -334,6 +343,10 @@ class ScannerApp(App[None]):
                     self.connected = False
                     self._status_extra = f"FORBINDELSE TABT: {e} (ctrl+r genforbinder)"
                     return
+                await asyncio.sleep(0.5)
+                continue
+            except Exception as e:  # unexpected data must never kill the live view
+                self.scanner.raw.add("error", f"live poll: {type(e).__name__}: {e}")
                 await asyncio.sleep(0.5)
                 continue
             self._apply_values(values)
@@ -374,7 +387,7 @@ class ScannerApp(App[None]):
             return
         self.diag_worker()
 
-    @work(exclusive=True, group="diag")
+    @work(exclusive=True, exit_on_error=False, group="diag")
     async def diag_worker(self) -> None:
         summary = self.query_one("#dtc-summary", Static)
         summary.update("Læser fejlkoder, readiness og freeze frame …")
@@ -453,7 +466,7 @@ class ScannerApp(App[None]):
 
         self.push_screen(ConfirmClearScreen(mock=self.scanner.is_mock, count=n), _done)
 
-    @work(exclusive=True, group="diag")
+    @work(exclusive=True, exit_on_error=False, group="diag")
     async def clear_worker(self) -> None:
         try:
             ok = await self.scanner.clear_dtcs()
@@ -491,7 +504,7 @@ class ScannerApp(App[None]):
     def _bmw_progress(self, text: str) -> None:
         self.query_one("#bmw-progress", Static).update(text)
 
-    @work(exclusive=True, group="bmw")
+    @work(exclusive=True, exit_on_error=False, group="bmw")
     async def bmw_scan_worker(self, full: bool) -> None:
         was_paused, self.paused = self.paused, True
         mt = self.query_one("#bmw-mod-table", DataTable)
@@ -523,7 +536,7 @@ class ScannerApp(App[None]):
             else "[yellow]Ingen moduler svarede på D-CAN (bil før 03/2007? tænding?)[/yellow]"
         )
 
-    @work(exclusive=True, group="bmw")
+    @work(exclusive=True, exit_on_error=False, group="bmw")
     async def bmw_dtc_worker(self) -> None:
         was_paused, self.paused = self.paused, True
         bt = self.query_one("#bmw-dtc-table", DataTable)
