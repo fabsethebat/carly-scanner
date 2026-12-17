@@ -11,6 +11,8 @@ Every byte to the adapter goes through :meth:`Session.command`, which
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import contextvars
 import time
 from collections import deque
 from collections.abc import Callable
@@ -35,11 +37,17 @@ PROTOCOLS = {
 }
 
 
+#: Set to True inside a task (e.g. the live-poll loop) to tag its traffic as
+#: routine so the UI console can hide it. Errors are never tagged quiet.
+quiet_raw: contextvars.ContextVar[bool] = contextvars.ContextVar("quiet_raw", default=False)
+
+
 @dataclass
 class RawEntry:
     ts: float
     kind: str  # "tx", "rx", "info", "error", "blocked"
     text: str
+    quiet: bool = False
 
 
 class RawLog:
@@ -50,7 +58,8 @@ class RawLog:
         self.observers: list[Callable[[RawEntry], None]] = []
 
     def add(self, kind: str, text: str) -> None:
-        e = RawEntry(time.time(), kind, text)
+        quiet = quiet_raw.get() and kind not in ("error", "blocked")
+        e = RawEntry(time.time(), kind, text, quiet)
         self.entries.append(e)
         for cb in list(self.observers):
             cb(e)
@@ -134,20 +143,31 @@ class Session:
             # Give a late prompt a moment to arrive so the next command starts clean.
             # Deliberately send nothing: a bare CR makes the ELM327 *repeat* the
             # previous command, which must never happen (it could be mode 04).
-            if not self.transport._closed:
-                try:
+            if not self.transport.closed:
+                with contextlib.suppress(TransportError):
                     await self.transport.read_until_prompt(0.5)
-                except TransportError:
-                    pass
             raise
         dt = time.perf_counter() - t0
         self.stats.commands += 1
         self.stats.total_time += dt
         self.stats.last_latency = dt
         text = data.decode("ascii", "replace")
-        shown = " | ".join(x.strip() for x in text.replace("\r", "\n").split("\n") if x.strip())
+        shown = " | ".join(
+            self._pretty(x.strip()) for x in text.replace("\r", "\n").split("\n") if x.strip()
+        )
         self.raw.add("rx", f"{shown or '(empty)'}   [{dt * 1000:.0f} ms]")
         return text
+
+    def _pretty(self, line: str) -> str:
+        """Group a space-less hex line as 'HDR BB BB ..' for the console (same bytes)."""
+        if " " in line or len(line) < 4 or any(c not in "0123456789ABCDEF" for c in line):
+            return line
+        hl = self.header_len if self.headers_on else 0
+        head, body = line[:hl], line[hl:]
+        if len(body) % 2:
+            return line
+        pairs = " ".join(body[i : i + 2] for i in range(0, len(body), 2))
+        return f"{head} {pairs}" if head else pairs
 
     async def at(self, cmd: str, timeout: float | None = None) -> str:
         text = await self.command(cmd, timeout)

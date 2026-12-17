@@ -12,10 +12,16 @@ against the real adapter during the autonomous build.
 
 from __future__ import annotations
 
-import asyncio
+import contextlib
 import logging
+from collections.abc import Callable
+from typing import TYPE_CHECKING
 
 from carly_scanner.core.transport.base import Transport, TransportError
+
+if TYPE_CHECKING:
+    from bleak import BleakClient
+    from bleak.backends.characteristic import BleakGATTCharacteristic
 
 log = logging.getLogger(__name__)
 
@@ -29,7 +35,7 @@ async def scan(timeout: float = 6.0) -> list[tuple[str, str, int | None]]:
     from bleak import BleakScanner
 
     found = await BleakScanner.discover(timeout=timeout, return_adv=True)
-    out = []
+    out: list[tuple[str, str, int | None]] = []
     for addr, (dev, adv) in found.items():
         name = dev.name or adv.local_name or ""
         uuids = [u.lower() for u in (adv.service_uuids or [])]
@@ -47,11 +53,11 @@ class CarlyBleTransport(Transport):
         super().__init__()
         self.address = address
         self.scan_timeout = scan_timeout
-        self._client = None
-        self._char = None
+        self._client: BleakClient | None = None
+        self._char: BleakGATTCharacteristic | None = None
         self._chunk = 20
         self._write_response = False
-        self.on_disconnect: list = []
+        self.on_disconnect: list[Callable[[], None]] = []
 
     async def open(self) -> None:
         from bleak import BleakClient
@@ -107,11 +113,7 @@ class CarlyBleTransport(Transport):
         self._closed = True
         client, self._client = self._client, None
         if client is not None:
-            try:
+            with contextlib.suppress(Exception):
                 await client.stop_notify(CHAR_UUID)
-            except Exception:
-                pass
-            try:
+            with contextlib.suppress(Exception):
                 await client.disconnect()
-            except Exception:
-                pass

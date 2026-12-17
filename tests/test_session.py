@@ -1,0 +1,98 @@
+import asyncio
+
+import pytest
+
+from carly_scanner.core.safety import BlockedCommand
+from carly_scanner.core.session import Session
+from carly_scanner.core.transport.base import TransportError
+from carly_scanner.core.transport.mock_elm import MockElm
+from tests.conftest import RealLikeMock
+
+
+async def test_init_sequence(mock):
+    s = Session(mock)
+    info = await s.connect()
+    assert info.elm_version == "ELM327 v1.4"
+    assert info.protocol == 6 and "CAN" in info.protocol_name
+    assert mock.sent[:6] == ["ATZ", "ATE0", "ATL0", "ATS0", "ATH1", "ATAT1"]
+    await s.close()
+
+
+async def test_auto_protocol_detection():
+    m = MockElm()
+    s = Session(m, protocol="auto")
+    info = await s.connect()
+    assert info.protocol == 6
+    assert "ATSP0" in m.sent
+    await s.close()
+
+
+async def test_header_cached(session, mock):
+    mock.sent.clear()
+    await session.set_header("7DF")
+    await session.set_header("7DF")
+    await session.set_header("7E0")
+    assert [c for c in mock.sent if c.startswith("ATSH")] == ["ATSH7DF", "ATSH7E0"]
+
+
+async def test_blocked_never_reaches_transport():
+    m = RealLikeMock()
+    s = Session(m)
+    await s.connect()
+    m.sent.clear()
+    for cmd in ("04", "2EF19001", "2701", "AT@BL", "ATBLUS"):
+        with pytest.raises(BlockedCommand):
+            await s.command(cmd)
+    assert m.sent == []
+    assert any(e.kind == "blocked" for e in s.raw.entries)
+    await s.close()
+
+
+async def test_byte_by_byte_fragmentation():
+    m = MockElm(chunk=1)
+    s = Session(m)
+    await s.connect()
+    r = await s.request(b"\x09\x02")
+    assert r.messages[0].data.endswith(b"MOCK0VIN000E87001")
+    await s.close()
+
+
+class SilentMock(MockElm):
+    """Swallows one specific command to simulate a lost response."""
+
+    def __init__(self, drop: str):
+        super().__init__()
+        self.drop = drop
+
+    def _handle(self, line):
+        if line == self.drop:
+            return "", 0.0
+        return super()._handle(line)
+
+
+async def test_timeout_does_not_resend(mock):
+    m = SilentMock("0105")
+    s = Session(m, timeout=0.2)
+    await s.connect()
+    m.sent.clear()
+    with pytest.raises(TransportError):
+        await s.command("0105")
+    # recovery must NOT send a bare CR (ELM would repeat the last command)
+    assert m.sent == ["0105"]
+    # and the session keeps working afterwards
+    r = await s.request(b"\x01\x0d")
+    assert r.messages
+    assert s.stats.timeouts == 1
+    await s.close()
+
+
+async def test_concurrent_commands_serialised(session):
+    results = await asyncio.gather(*(session.request(bytes([1, p])) for p in (0x0C, 0x0D, 0x05)))
+    pids = [r.messages[0].data[1] for r in results]
+    assert pids == [0x0C, 0x0D, 0x05]
+
+
+async def test_pretty_console(session):
+    await session.request(b"\x01\x0d")
+    rx = [e.text for e in session.raw.entries if e.kind == "rx"][-1]
+    assert rx.startswith("7E8 03 41 0D")

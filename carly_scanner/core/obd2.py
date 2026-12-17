@@ -137,13 +137,18 @@ _PIDS: list[Pid] = [
     Pid(0x11, "Throttle position", 1, "%", _pct, 0, 100),
     Pid(0x12, "Commanded secondary air status", 1, decode=_bitmap_str, live=False),
     Pid(0x13, "O2 sensors present (2 banks)", 1, decode=_bitmap_str, live=False),
-    *[
-        Pid(0x14 + i, f"O2 sensor B{1 + i // 4}S{1 + i % 4}", 2, "", _o2_volt)
-        for i in range(8)
-    ],
-    Pid(0x1C, "OBD standard", 1, decode=lambda d: OBD_STANDARDS.get(d[0], f"0x{d[0]:02X}"), live=False),
+    *[Pid(0x14 + i, f"O2 sensor B{1 + i // 4}S{1 + i % 4}", 2, "", _o2_volt) for i in range(8)],
+    Pid(
+        0x1C,
+        "OBD standard",
+        1,
+        decode=lambda d: OBD_STANDARDS.get(d[0], f"0x{d[0]:02X}"),
+        live=False,
+    ),
     Pid(0x1D, "O2 sensors present (4 banks)", 1, decode=_bitmap_str, live=False),
-    Pid(0x1E, "Auxiliary input status", 1, decode=lambda d: "PTO active" if d[0] & 1 else "PTO off"),
+    Pid(
+        0x1E, "Auxiliary input status", 1, decode=lambda d: "PTO active" if d[0] & 1 else "PTO off"
+    ),
     Pid(0x1F, "Run time since engine start", 2, "s", _u16, 0, 65535),
     Pid(0x20, "PIDs supported 21-40", 4, decode=_bitmap_str, live=False),
     Pid(0x21, "Distance with MIL on", 2, "km", _u16, live=False),
@@ -261,12 +266,24 @@ def parse_dtc_payload(data: bytes, *, can: bool = True) -> list[str]:
 # ---------------------------------------------------------------------------
 
 SPARK_MONITORS = [
-    "Catalyst", "Heated catalyst", "Evaporative system", "Secondary air system",
-    "A/C refrigerant", "Oxygen sensor", "Oxygen sensor heater", "EGR system",
+    "Catalyst",
+    "Heated catalyst",
+    "Evaporative system",
+    "Secondary air system",
+    "A/C refrigerant",
+    "Oxygen sensor",
+    "Oxygen sensor heater",
+    "EGR system",
 ]
 DIESEL_MONITORS = [
-    "NMHC catalyst", "NOx/SCR monitor", "(reserved)", "Boost pressure",
-    "(reserved)", "Exhaust gas sensor", "PM filter", "EGR/VVT system",
+    "NMHC catalyst",
+    "NOx/SCR monitor",
+    "(reserved)",
+    "Boost pressure",
+    "(reserved)",
+    "Exhaust gas sensor",
+    "PM filter",
+    "EGR/VVT system",
 ]
 CONTINUOUS_MONITORS = ["Misfire", "Fuel system", "Components"]
 

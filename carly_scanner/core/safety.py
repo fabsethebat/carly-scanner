@@ -23,21 +23,52 @@ class BlockedCommand(Exception):
 # AT commands (without the leading "AT", upper case, spaces removed).
 # Exact matches:
 _AT_EXACT = {
-    "Z", "WS", "D", "I", "@1", "@2", "E0", "E1", "L0", "L1", "S0", "S1",
-    "H0", "H1", "DP", "DPN", "RV", "AT0", "AT1", "AT2", "CAF1", "AR", "CRA",
-    "CEA", "CFC0", "CFC1", "PC", "M0", "R0", "R1", "D0", "D1", "AL", "NL",
+    "Z",
+    "WS",
+    "D",
+    "I",
+    "@1",
+    "@2",
+    "E0",
+    "E1",
+    "L0",
+    "L1",
+    "S0",
+    "S1",
+    "H0",
+    "H1",
+    "DP",
+    "DPN",
+    "RV",
+    "AT0",
+    "AT1",
+    "AT2",
+    "CAF1",
+    "AR",
+    "CRA",
+    "CEA",
+    "CFC0",
+    "CFC1",
+    "PC",
+    "M0",
+    "R0",
+    "R1",
+    "D0",
+    "D1",
+    "AL",
+    "NL",
 }
 # Regex matches (parameterised commands):
 _AT_PATTERNS = [
-    re.compile(r"^SPA?[0-9A-C]$"),          # set protocol / auto with fallback
-    re.compile(r"^TPA?[0-9A-C]$"),           # try protocol
-    re.compile(r"^ST[0-9A-F]{2}$"),          # response timeout
+    re.compile(r"^SPA?[0-9A-C]$"),  # set protocol / auto with fallback
+    re.compile(r"^TPA?[0-9A-C]$"),  # try protocol
+    re.compile(r"^ST[0-9A-F]{2}$"),  # response timeout
     re.compile(r"^SH([0-9A-F]{3}|[0-9A-F]{6}|[0-9A-F]{8})$"),  # header
-    re.compile(r"^CRA[0-9A-FX]{3}([0-9A-FX]{5})?$"),            # receive filter
-    re.compile(r"^CEA[0-9A-F]{2}$"),         # CAN extended address
+    re.compile(r"^CRA[0-9A-FX]{3}([0-9A-FX]{5})?$"),  # receive filter
+    re.compile(r"^CEA[0-9A-F]{2}$"),  # CAN extended address
     re.compile(r"^FCSH([0-9A-F]{3}|[0-9A-F]{8})$"),  # flow control header
     re.compile(r"^FCSD([0-9A-F]{2}){1,5}$"),  # flow control data
-    re.compile(r"^FCSM[0-2]$"),               # flow control mode
+    re.compile(r"^FCSM[0-2]$"),  # flow control mode
 ]
 
 # Read-only services. Value = allowed sub-function / first-byte set (None = any).
@@ -102,6 +133,5 @@ def check_command(cmd: str, *, is_real: bool, allow_clear: bool = False) -> None
     if sid not in _SERVICES:
         raise BlockedCommand(f"service 0x{sid:02X} is not on the read-only whitelist")
     allowed_sub = _SERVICES[sid]
-    if allowed_sub is not None:
-        if len(data) < 2 or data[1] not in allowed_sub:
-            raise BlockedCommand(f"service 0x{sid:02X} sub-function not allowed: {cmd!r}")
+    if allowed_sub is not None and (len(data) < 2 or data[1] not in allowed_sub):
+        raise BlockedCommand(f"service 0x{sid:02X} sub-function not allowed: {cmd!r}")

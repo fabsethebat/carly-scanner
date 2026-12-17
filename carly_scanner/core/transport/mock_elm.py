@@ -10,6 +10,7 @@ All vehicle data here is invented for testing and clearly marked MOCK.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import math
 import time
 from collections.abc import Callable
@@ -71,10 +72,44 @@ class MockVehicle:
             0x7E0,
             0x7E8,
             pids={
-                0x00, 0x01, 0x03, 0x04, 0x05, 0x06, 0x07, 0x0B, 0x0C, 0x0D, 0x0E,
-                0x0F, 0x10, 0x11, 0x13, 0x14, 0x15, 0x1C, 0x1F, 0x20, 0x21, 0x2F,
-                0x30, 0x31, 0x33, 0x3C, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46,
-                0x47, 0x49, 0x4C, 0x4D, 0x4E,
+                0x00,
+                0x01,
+                0x03,
+                0x04,
+                0x05,
+                0x06,
+                0x07,
+                0x0B,
+                0x0C,
+                0x0D,
+                0x0E,
+                0x0F,
+                0x10,
+                0x11,
+                0x13,
+                0x14,
+                0x15,
+                0x1C,
+                0x1F,
+                0x20,
+                0x21,
+                0x2F,
+                0x30,
+                0x31,
+                0x33,
+                0x3C,
+                0x40,
+                0x41,
+                0x42,
+                0x43,
+                0x44,
+                0x45,
+                0x46,
+                0x47,
+                0x49,
+                0x4C,
+                0x4D,
+                0x4E,
             },
             stored=["P0171", "P0300"],
             pending=["P0420"],
@@ -85,7 +120,12 @@ class MockVehicle:
             calid="MOCKCAL000000001",
         )
         self.egs = MockEcu(
-            "EGS", 0x7E1, 0x7E9, pids={0x00, 0x01, 0x1C}, stored=["P0715"], ecu_name="TCM\x00-MOCK EGS"
+            "EGS",
+            0x7E1,
+            0x7E9,
+            pids={0x00, 0x01, 0x1C},
+            stored=["P0715"],
+            ecu_name="TCM\x00-MOCK EGS",
         )
         self.ecus = [self.dme, self.egs]
         self.modules = {
@@ -131,7 +171,7 @@ class MockVehicle:
         if pid == 0x0D:
             return bytes([round(speed)])
         if pid == 0x0E:
-            return bytes([round((12 + 64) * 2)])
+            return bytes([((12 + 64) * 2)])
         if pid == 0x0F:
             return bytes([40 + 18])
         if pid == 0x10:
@@ -141,8 +181,8 @@ class MockVehicle:
         if pid == 0x13:
             return bytes([0x33])
         if pid in (0x14, 0x15):
-            v = 0.45 + 0.4 * math.sin(t * 5)
-            return bytes([round(v * 200), 0x80])
+            volts = 0.45 + 0.4 * math.sin(t * 5)
+            return bytes([round(volts * 200), 0x80])
         if pid == 0x1C:
             return bytes([6])  # EOBD
         if pid == 0x1F:
@@ -158,7 +198,7 @@ class MockVehicle:
         if pid == 0x33:
             return bytes([101])
         if pid == 0x3C:
-            return round((620 + 40) * 10).to_bytes(2, "big")
+            return ((620 + 40) * 10).to_bytes(2, "big")
         if pid == 0x41:
             return bytes([0x00, 0x07, 0x65, 0x65])
         if pid == 0x42:
@@ -241,9 +281,7 @@ class MockVehicle:
         if mod.dialect == "uds":
             if sid == 0x19 and len(req) >= 3 and req[1] == 0x02:
                 mask = req[2]
-                body = b"".join(
-                    c.to_bytes(3, "big") + bytes([s]) for c, s in mod.dtcs if s & mask
-                )
+                body = b"".join(c.to_bytes(3, "big") + bytes([s]) for c, s in mod.dtcs if s & mask)
                 return bytes([0x59, 0x02, 0xFF]) + body
             if sid == 0x22 and len(req) >= 3:
                 did = (req[1] << 8) | req[2]
@@ -252,9 +290,7 @@ class MockVehicle:
                 return bytes([0x7F, 0x22, 0x31])
         else:
             if sid == 0x18:
-                body = b"".join(
-                    (c >> 8).to_bytes(2, "big") + bytes([s]) for c, s in mod.dtcs
-                )
+                body = b"".join((c >> 8).to_bytes(2, "big") + bytes([s]) for c, s in mod.dtcs)
                 return bytes([0x58, len(mod.dtcs)]) + body
             if sid == 0x1A and len(req) >= 2:
                 return bytes([0x5A, req[1]]) + mod.ident
@@ -307,10 +343,8 @@ class MockElm(Transport):
         self._closed = True
         if self._task:
             self._task.cancel()
-            try:
+            with contextlib.suppress(asyncio.CancelledError):
                 await self._task
-            except asyncio.CancelledError:
-                pass
             self._task = None
 
     async def _write(self, data: bytes) -> None:
@@ -388,10 +422,14 @@ class MockElm(Transport):
                 return ["A6" if s.detected else "A0"]
             return [f"{s.protocol:X}"]
         simple = {
-            "E0": ("echo", False), "E1": ("echo", True),
-            "L0": ("linefeeds", False), "L1": ("linefeeds", True),
-            "S0": ("spaces", False), "S1": ("spaces", True),
-            "H0": ("headers", False), "H1": ("headers", True),
+            "E0": ("echo", False),
+            "E1": ("echo", True),
+            "L0": ("linefeeds", False),
+            "L1": ("linefeeds", True),
+            "S0": ("spaces", False),
+            "S1": ("spaces", True),
+            "H0": ("headers", False),
+            "H1": ("headers", True),
         }
         if c in simple:
             attr, val = simple[c]
@@ -484,7 +522,9 @@ class MockElm(Transport):
             frames.append(f.ljust(8, b"\x55"))
         else:
             first = room - 1
-            frames.append(pre + bytes([0x10 | (len(payload) >> 8), len(payload) & 0xFF]) + payload[:first])
+            frames.append(
+                pre + bytes([0x10 | (len(payload) >> 8), len(payload) & 0xFF]) + payload[:first]
+            )
             seq = 1
             for i in range(first, len(payload), room):
                 f = pre + bytes([0x20 | (seq & 0xF)]) + payload[i : i + room]

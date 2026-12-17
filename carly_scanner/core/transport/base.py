@@ -38,6 +38,10 @@ class Transport(ABC):
     async def _write(self, data: bytes) -> None: ...
 
     # -- shared machinery -----------------------------------------------
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     def _feed(self, data: bytes) -> None:
         """Called by subclasses whenever bytes arrive from the adapter."""
         if data:
@@ -72,9 +76,7 @@ class Transport(ABC):
             remaining = deadline - loop.time()
             if remaining <= 0:
                 partial = bytes(self._buf)
-                raise TransportError(
-                    f"{self.name}: timeout waiting for '>' (got {partial!r})"
-                )
+                raise TransportError(f"{self.name}: timeout waiting for '>' (got {partial!r})")
             try:
                 await asyncio.wait_for(self._data_event.wait(), remaining)
             except TimeoutError:
