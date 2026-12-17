@@ -100,6 +100,10 @@ def normalize(cmd: str) -> str:
 
 def check_command(cmd: str, *, is_real: bool, allow_clear: bool = False) -> None:
     """Raise :class:`BlockedCommand` unless ``cmd`` is known to be safe."""
+    # Exactly one printable line: a CR/LF inside would make the adapter execute
+    # several commands while the guard only judged their concatenation.
+    if any(not (0x20 <= ord(ch) < 0x7F) for ch in cmd) or ">" in cmd:
+        raise BlockedCommand(f"control characters / multiple commands not allowed: {cmd!r}")
     c = normalize(cmd)
     if not c:
         raise BlockedCommand("empty command")

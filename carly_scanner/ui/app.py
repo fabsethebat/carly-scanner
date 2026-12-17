@@ -246,7 +246,7 @@ class ScannerApp(App[None]):
         st.set_classes("mock" if s.is_mock else "real")
         if not self.connected:
             st.add_class("down")
-        mode = "MOCK (simuleret)" if s.is_mock else f"RIGTIG ADAPTER ({s.transport.name})"
+        mode = "MOCK (simuleret)" if s.is_mock else f"RIGTIG ADAPTER ({s.transport.describe()})"
         parts = [f"● {mode}"]
         i = s.info
         if self.connected:

@@ -198,6 +198,7 @@ class Session:
     async def connect(self) -> SessionInfo:
         self.raw.add("info", f"opening {self.transport.name}")
         await self.transport.open()
+        self.raw.add("info", f"connected: {self.transport.describe()}")
         await self.initialize()
         return self.info
 

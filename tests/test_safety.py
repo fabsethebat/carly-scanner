@@ -98,3 +98,11 @@ def test_mode04_mock_only_by_default():
 def test_mode04_with_params_blocked():
     with pytest.raises(BlockedCommand):
         check_command("0401", is_real=False)
+
+
+@pytest.mark.parametrize(
+    "cmd", ["0100\r2701", "0100\n2EF190", "ATI\rAT@BL", "0100\x002701", "0100\t", "01>00"]
+)
+def test_multi_command_injection_blocked(cmd):
+    with pytest.raises(BlockedCommand):
+        check_command(cmd, is_real=False)

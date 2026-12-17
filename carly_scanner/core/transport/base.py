@@ -48,6 +48,10 @@ class Transport(ABC):
             self._buf.extend(data)
             self._data_event.set()
 
+    def describe(self) -> str:
+        """Human readable identity for status lines and logs."""
+        return self.name
+
     def _mark_closed(self) -> None:
         """Subclasses call this when the link drops; wakes any waiting reader."""
         self._closed = True

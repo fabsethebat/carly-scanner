@@ -34,15 +34,24 @@ async def scan(timeout: float = 6.0) -> list[tuple[str, str, int | None]]:
     """Return ``(address, name, rssi)`` for devices advertising 0xFFE0 or a likely name."""
     from bleak import BleakScanner
 
-    found = await BleakScanner.discover(timeout=timeout, return_adv=True)
-    out: list[tuple[str, str, int | None]] = []
+    try:
+        found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+    except Exception as e:  # BleakError, D-Bus errors when the adapter is powered off …
+        raise TransportError(
+            f"BLE scan failed: {e} (Bluetooth slukket? prøv: bluetoothctl power on)"
+        ) from e
+    ranked: list[tuple[int, int, str, str, int | None]] = []
     for addr, (dev, adv) in found.items():
         name = dev.name or adv.local_name or ""
         uuids = [u.lower() for u in (adv.service_uuids or [])]
-        if SERVICE_UUID in uuids or any(h in name.lower() for h in NAME_HINTS):
-            out.append((addr, name, adv.rssi))
-    out.sort(key=lambda t: -(t[2] or -999))
-    return out
+        has_service = SERVICE_UUID in uuids
+        if has_service or any(h in name.lower() for h in NAME_HINTS):
+            # Prefer devices that call themselves Carly, then ones advertising 0xFFE0,
+            # then signal strength — so a neighbour's generic ELM isn't picked first.
+            prio = 0 if "carly" in name.lower() else (1 if has_service else 2)
+            ranked.append((prio, -(adv.rssi or -999), addr, name, adv.rssi))
+    ranked.sort()
+    return [(addr, name, rssi) for _, _, addr, name, rssi in ranked]
 
 
 class CarlyBleTransport(Transport):
@@ -55,6 +64,7 @@ class CarlyBleTransport(Transport):
         self.scan_timeout = scan_timeout
         self._client: BleakClient | None = None
         self._char: BleakGATTCharacteristic | None = None
+        self.device_name = ""
         self._chunk = 20
         self._write_response = False
         self.on_disconnect: list[Callable[[], None]] = []
@@ -67,6 +77,7 @@ class CarlyBleTransport(Transport):
             if not devices:
                 raise TransportError("no Carly/ELM BLE adapter found (is it plugged in and awake?)")
             self.address = devices[0][0]
+            self.device_name = devices[0][1]
             log.info("auto-selected %s (%s)", devices[0][1], self.address)
         client = BleakClient(self.address, disconnected_callback=self._on_disconnect)
         try:
@@ -79,10 +90,15 @@ class CarlyBleTransport(Transport):
             raise TransportError("characteristic 0xFFE1 not found on device")
         props = set(char.properties)
         self._write_response = "write-without-response" not in props
-        # Payload per write: ATT MTU - 3. Stay at 20 unless the stack reports more.
-        mtu = getattr(client, "mtu_size", 23) or 23
-        self._chunk = max(20, min(180, mtu - 3))
-        await client.start_notify(char, self._on_notify)
+        # Always 20-byte writes: many BLE-UART bridges drop data beyond the default
+        # ATT payload even when a larger MTU is negotiated. ELM commands are < 20 bytes.
+        self._chunk = 20
+        try:
+            await client.start_notify(char, self._on_notify)
+        except Exception as e:
+            with contextlib.suppress(Exception):
+                await client.disconnect()
+            raise TransportError(f"enable notifications on 0xFFE1 failed: {e}") from e
         self._client = client
         self._char = char
         self._closed = False
@@ -109,8 +125,11 @@ class CarlyBleTransport(Transport):
         except Exception as e:
             raise TransportError(f"BLE write failed: {e}") from e
 
+    def describe(self) -> str:
+        return f"{self.name} {self.address or '?'} {self.device_name}".strip()
+
     async def close(self) -> None:
-        self._closed = True
+        self._mark_closed()
         client, self._client = self._client, None
         if client is not None:
             with contextlib.suppress(Exception):

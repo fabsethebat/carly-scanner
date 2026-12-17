@@ -120,3 +120,21 @@ Fundet → rettet:
 - Genforbindelse annullerede kun poll-workeren; en igangværende DTC-/BMW-læsning ramte
   den lukkede transport. → alle adapter-workers annulleres før lukning.
 - Testsuiten kørt 3× i træk uden flaky fejl.
+
+### Runde 3 — BLE-transport + sikkerhedsvagt
+Fundet → rettet:
+- **Sikkerhedsvagt-bypass (vigtigst):** vagten fjernede CR/LF ved normalisering, men
+  sessionen sendte den originale streng. `"0100\r2701"` blev bedømt som service 0x01, men
+  adapteren ville have udført to kommandoer (inkl. 0x27 security access). Ingen kode
+  genererede sådan en streng, men nu afvises alle kontroltegn/`>` eksplicit. Tests tilføjet.
+- BLE auto-valg tog stærkeste signal blandt "obd"/"elm"-navne → kunne vælge naboens adapter.
+  Nu prioriteres navn med "Carly", så annonceret 0xFFE0, så RSSI. Valgt enhed vises i
+  status/konsol (`Transport.describe()`).
+- BLE-skrivning kunne bruge op til 180-byte chunks ved stor MTU; mange BLE-UART-broer
+  taber data over 20 bytes → altid 20.
+- Scan-/notify-fejl gav rå Bleak-exceptions → `TransportError` med hjælpetekst
+  ("bluetoothctl power on"); forbindelsen lukkes pænt hvis notify fejler.
+- `close()` vækker nu også ventende læsere.
+- Nye tests mod en falsk Bleak-klient der bygger bro til mock-ELM'en: scan-rangering,
+  ≤20-byte skrivninger, fuld session over "GATT", disconnect midt i en kommando.
+Tests: 155 grønne. ruff + mypy rene.
