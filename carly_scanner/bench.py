@@ -11,6 +11,7 @@ import cProfile
 import io
 import pstats
 import time
+from collections.abc import Awaitable, Callable
 
 from carly_scanner.core.obd2 import Obd2
 from carly_scanner.core.session import Session
@@ -36,7 +37,9 @@ async def _naive(obd: Obd2) -> None:
         await obd.s.request(bytes([0x01, p]))
 
 
-async def _measure(name: str, fn, obd: Obd2, m: MockElm, cycles: int) -> tuple[float, float]:  # type: ignore[no-untyped-def]
+async def _measure(
+    name: str, fn: Callable[[Obd2], Awaitable[None]], obd: Obd2, m: MockElm, cycles: int
+) -> tuple[float, float]:
     await fn(obd)  # warm-up
     sent0 = len(m.sent)
     t0 = time.perf_counter()

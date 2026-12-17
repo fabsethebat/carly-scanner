@@ -43,6 +43,13 @@ def build_transport(args: argparse.Namespace) -> Transport:
     return MockElm(latency=args.mock_latency, tail_wait=args.mock_tail)
 
 
+def _protocol(v: str) -> str:
+    v = v.strip().upper()
+    if v == "AUTO" or (len(v) == 1 and v in "0123456789ABC"):
+        return v
+    raise argparse.ArgumentTypeError("expected 0-9, A-C or 'auto'")
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="carly_scanner",
@@ -68,6 +75,7 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument(
         "--protocol",
         default="6",
+        type=_protocol,
         help="ELM protocol number (6 = ISO 15765-4 CAN 11/500, BMW E87) or 'auto'",
     )
     p.add_argument(
