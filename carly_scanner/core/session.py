@@ -15,7 +15,7 @@ import contextlib
 import contextvars
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from carly_scanner.core.isotp import ParseResult, parse_response
@@ -106,10 +106,15 @@ class Session:
         self.info = SessionInfo()
         self.stats = Stats()
         self._lock = asyncio.Lock()
+        self._owner: asyncio.Task[object] | None = None
         # cached adapter state (None = unknown → always send)
         self._header: str | None = None
         self._cea: str | None = None
         self._cra: str | None = None
+        self._fc: str | None = None  # flow control mode "0" (ELM auto) / "1" (custom)
+        self._fc_header: str | None = None
+        self._fc_data: str | None = None
+        self._st: str | None = None
         self.headers_on = True
         self.header_len = 3
 
@@ -125,8 +130,24 @@ class Session:
         except BlockedCommand as e:
             self.raw.add("blocked", f"{cmd}  ← BLOCKED: {e}")
             raise
-        async with self._lock:
+        async with self.transaction():
             return await self._command_locked(cmd, timeout)
+
+    @contextlib.asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        """Hold the adapter across several commands (e.g. set addressing + request)
+        so no other task can change the adapter state in between. Re-entrant
+        within the same task."""
+        task = asyncio.current_task()
+        if task is not None and self._owner is task:
+            yield
+            return
+        async with self._lock:
+            self._owner = task
+            try:
+                yield
+            finally:
+                self._owner = None
 
     async def _command_locked(self, cmd: str, timeout: float | None) -> str:
         stale = self.transport.discard_input()
@@ -196,8 +217,14 @@ class Session:
         pref = self.protocol_pref.lower()
         sp = "ATSP0" if pref in ("auto", "0") else f"ATSP{pref.upper()}"
         await self.at(sp)
+        # ATZ reset everything; these are the ELM defaults now.
         self._header = None
-        self._cea = None
+        self._cea = ""
+        self._cra = ""
+        self._fc = "0"
+        self._fc_header = None
+        self._fc_data = None
+        self._st = None
         await self.detect_protocol()
         self.info.connected = True
 
@@ -250,10 +277,40 @@ class Session:
             await self.at(f"ATCRA{want}")
             self._cra = want
 
+    async def set_flow_control(self, header: str | None, data: str | None = None) -> None:
+        """Custom ISO-TP flow control frames (needed with extended addressing).
+
+        ``None`` restores the ELM's automatic flow control (ATFCSM0). Header,
+        data and mode are cached separately so switching module only costs one
+        ``ATFCSD`` round trip.
+        """
+        if header is None:
+            if self._fc != "0":
+                await self.at("ATFCSM0")
+                self._fc = "0"
+            return
+        if self._fc_header != header:
+            await self.at(f"ATFCSH{header}")
+            self._fc_header = header
+        if self._fc_data != data:
+            await self.at(f"ATFCSD{data}")
+            self._fc_data = data
+        if self._fc != "1":
+            await self.at("ATFCSM1")
+            self._fc = "1"
+
+    async def set_timeout_ms(self, ms: int) -> None:
+        """ATST: adapter's wait for a response, in 4 ms units (max ~1 s)."""
+        v = f"{max(1, min(255, ms // 4)):02X}"
+        if self._st != v:
+            await self.at(f"ATST{v}")
+            self._st = v
+
     async def obd_addressing(self) -> None:
         """Back to standard functional OBD addressing (0x7DF, all responders)."""
         await self.set_ext_address(None)
         await self.set_receive_filter(None)
+        await self.set_flow_control(None)
         await self.set_header("7DF")
 
     # -- requests ----------------------------------------------------------

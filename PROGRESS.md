@@ -10,8 +10,8 @@
 - [x] 6. Generisk P-kode-ordbog (kun verificerbare koder)
 - [x] 7. Sessionslog (JSONL) + log-browser
 - [x] 8. Textual TUI: status, live data, DTC, log, rå-konsol, ryd-DTC m. bekræftelse
-- [ ] 9. Fase 2: core/uds.py (0x10/0x19/0x22, read-only) + KWP2000-læsning
-- [ ] 10. Fase 2: profiles/bmw (D-CAN adressering, modul-scan, multi-modul DTC, stubs)
+- [x] 9. Fase 2: core/uds.py (0x10/0x19/0x22, read-only) + KWP2000-læsning
+- [x] 10. Fase 2: profiles/bmw (D-CAN adressering, modul-scan, multi-modul DTC, stubs)
 - [~] 11. README, LICENSE (fase 1-version skrevet)
 - [ ] 12. Selv-fejlsøgningsrunder (tests, ruff, mypy, review, profilering)
 
@@ -43,3 +43,39 @@
   status, readiness, freeze frame, køretøjsinfo, log-browser, altid-synlig rå-konsol.
 - Ryd-DTC: bekræftelsesdialog; blokeret mod rigtig hardware uden `--allow-clear-dtc`.
 - Tests: 123 grønne (inkl. headless Textual-pilot-tests). ruff + mypy rene.
+
+### Fase 2 færdig (BMW)
+- **EdiabasLib/Deep OBD (GPL-3.0, kun læst som reference — ingen kode kopieret):**
+  - Lagdeling: EDIABAS-kompatibel job-fortolker (BEST/1, SGBD .prg/.grp) over et
+    interface-lag over adapteren. Vores tilsvarende: `profiles/bmw` (job-niveau) →
+    `core/uds.py` (services) → `Session` → `Transport`.
+  - Deres dokumentation: stock ELM327 (v1.4b/1.5/2.1 anbefalet) understøtter **kun D-CAN
+    (BMW fra 03/2007)**; K-line/DS2/KWP kræver erstatningsfirmware. ARM-klonede ELM'er er
+    "ofte ikke 100 % kompatible".
+  - BLE er ikke nævnt i deres docs (kun Bluetooth SPP, WiFi, USB). Konklusion: Carly-BLE kan
+    ikke bare sættes ind som driver uden en BLE→seriel-bro; vores egen transport-abstraktion
+    løser det i stedet.
+  - **Konsekvens for din bil:** en E87 produceret før 03/2007 har sandsynligvis ikke
+    BMW-modulerne på OBD-stikkets CAN — kun emissions-OBD (0x7DF/0x7E8), som virker.
+    Hvis BMW-scan giver 0 moduler, er det den mest sandsynlige årsag.
+- Hvorfor ikke udsoncan / can-isotp: begge forventer et rå CAN-interface (socketcan o.l.).
+  ELM327 laver ISO-TP i firmware og eksponerer kun "send payload / print frames", så deres
+  transportlag passer ikke. Vi bruger i stedet egne, tynde implementeringer af de
+  standardiserede dele (NRC-navne, DTC-statusbits fra ISO 14229).
+- `core/uds.py`: UDS 0x10 (kun 01/03), 0x19 02, 0x22, 0x3E + KWP2000 0x18/0x1A.
+  Håndterer NRC 0x78 (response pending).
+- `profiles/bmw/dcan.py`: 0x6F1 + ATCEA<addr> + ATCRA 6xx + custom flow control
+  (ATFCSH6F1 / ATFCSD<addr>300000 / ATFCSM1). Alt cachet så skift mellem moduler
+  kun koster de nødvendige AT-kommandoer. Discovery = TesterPresent 3E 00 (uden FC-opsætning).
+  Hurtig-scan (9 kandidater) og fuld scan 0x00–0x7F. DTC-læsning: UDS 0x19 → fallback KWP 0x18.
+- **Race condition fundet og rettet:** adressering + forespørgsel var separate
+  lås-erhvervelser, så live-polling kunne skifte headers midt i en BMW-forespørgsel.
+  Ny `Session.transaction()` (re-entrant pr. task). Test beviser at fejlen opstår uden fixet.
+- `profiles/bmw/stubs.py`: CBS-reset, kodning, kode-backup, adaptions-reset →
+  `IKKE IMPLEMENTERET — kræver test + backup`.
+- UI: BMW-fane med modultabel, fejlhukommelse pr. modul (hex + rå bytes + "UVERIFICERET"),
+  stub-liste; live-polling pauses automatisk under BMW-operationer.
+- **UVERIFICERET:** alle modul-adresser/-navne (`profiles/bmw/modules.py`), D-CAN-
+  adresseringen mod Carly-adapteren (især om ATCEA + custom FC virker på dens firmware),
+  KWP-statusbyte-betydning, alle BMW DTC-tekster (vises aldrig — kun hex).
+- Tests: 136 grønne. ruff + mypy rene.

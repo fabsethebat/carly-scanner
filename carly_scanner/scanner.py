@@ -7,6 +7,7 @@ tested without a terminal.
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -24,6 +25,8 @@ from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import RawLog, Session, SessionInfo
 from carly_scanner.core.transport.base import Transport
 from carly_scanner.data.dtc_generic import describe
+from carly_scanner.profiles.bmw import BmwDcan, ModuleDtcs, ModuleProbe
+from carly_scanner.profiles.bmw.modules import FULL_SCAN, QUICK_SCAN
 
 # Gauge order on the live screen (only the ones the car supports are shown).
 FAVORITE_PIDS = [
@@ -44,8 +47,6 @@ FAVORITE_PIDS = [
     0x46,
     0x33,
 ]
-
-ECU_NAMES = {0x7E8: "ECU #1 (7E8)", 0x7E9: "ECU #2 (7E9)", 0x7EA: "ECU #3 (7EA)"}
 
 
 def ecu_label(can_id: int | None) -> str:
@@ -84,6 +85,8 @@ class Scanner:
         self.transport = transport
         self.session = Session(transport, protocol=protocol, allow_clear=allow_clear, raw=raw)
         self.obd = Obd2(self.session)
+        self.bmw = BmwDcan(self.session)
+        self.bmw_modules: list[ModuleProbe] = []
         self.log_dir = log_dir
         self.write_logs = write_logs
         self.log: SessionLog | None = None
@@ -213,3 +216,56 @@ class Scanner:
         after = await self.read_dtcs()
         self._log("clear_dtc", mock=self.is_mock, positive_response=ok, after=after)
         return ok
+
+    # -- BMW D-CAN (UVERIFICERET) ------------------------------------------
+    async def bmw_scan(
+        self,
+        *,
+        full: bool = False,
+        progress: Callable[[int, int, ModuleProbe], None] | None = None,
+    ) -> list[ModuleProbe]:
+        probes = await self.bmw.scan(FULL_SCAN if full else QUICK_SCAN, progress)
+        self.bmw_modules = [p for p in probes if p.present]
+        self._log(
+            "bmw_scan",
+            full=full,
+            note="modulnavne UVERIFICERET",
+            present=[
+                {"addr": f"{p.addr:02X}", "name": p.name, "response": p.response, "raw": p.raw}
+                for p in self.bmw_modules
+            ],
+        )
+        return probes
+
+    async def bmw_read_dtcs(
+        self,
+        addrs: list[int] | None = None,
+        progress: Callable[[int, int, ModuleDtcs], None] | None = None,
+    ) -> list[ModuleDtcs]:
+        if addrs is None:
+            addrs = [p.addr for p in self.bmw_modules]
+        res = await self.bmw.read_all(addrs, progress)
+        self._log(
+            "bmw_dtcs",
+            note="BMW-fejlkoder vises som hex; tekster og statusbetydning UVERIFICERET",
+            modules=[
+                {
+                    "addr": f"{m.addr:02X}",
+                    "name": m.name,
+                    "dialect": m.dialect,
+                    "error": m.error,
+                    "dtcs": [
+                        {
+                            "code": d.code_hex,
+                            "status": f"{d.status:02X}",
+                            "status_text": d.status_text,
+                            "raw": d.raw,
+                        }
+                        for d in m.dtcs
+                    ],
+                    "raw": m.raw,
+                }
+                for m in res
+            ],
+        )
+        return res

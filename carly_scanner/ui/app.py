@@ -67,6 +67,13 @@ class ScannerApp(App[None]):
     #ff-table { height: 1fr; }
     #dtc-summary { padding: 0 1; height: auto; }
     #vehicle-info { padding: 0 1; height: auto; }
+    #bmw-hint { padding: 0 1; height: auto; border-bottom: solid $warning 40%; }
+    #bmw-left { width: 2fr; }
+    #bmw-right { width: 3fr; }
+    #bmw-mod-table { height: 1fr; }
+    #bmw-dtc-table { height: 1fr; }
+    #bmw-stubs { height: auto; padding: 0 1; color: $text-muted; }
+    #bmw-progress { height: 1; padding: 0 1; }
     #log-list { width: 46; border-right: solid $primary 30%; }
     #log-view { width: 1fr; }
     #console {
@@ -89,6 +96,9 @@ class ScannerApp(App[None]):
         Binding("3", "tab('tab-vehicle')", "Køretøj", show=False),
         Binding("4", "tab('tab-bmw')", "BMW", show=False),
         Binding("5", "tab('tab-logs')", "Logs", show=False),
+        Binding("s", "bmw_scan(False)", "BMW scan", show=False),
+        Binding("S", "bmw_scan(True)", "BMW fuld scan", show=False),
+        Binding("m", "bmw_dtcs", "BMW fejlkoder", show=False),
         Binding("q", "quit", "Afslut"),
     ]
 
@@ -104,6 +114,7 @@ class ScannerApp(App[None]):
         self._table_rows: set[int] = set()
         self._log_paths: list[Path] = []
         self._status_extra = "forbinder…"
+        self._summary_cache: dict[Path, tuple[float, str]] = {}
 
     # -- layout --------------------------------------------------------------
     def compose(self) -> ComposeResult:
@@ -135,7 +146,24 @@ class ScannerApp(App[None]):
         yield Footer()
 
     def compose_bmw(self) -> ComposeResult:
-        yield Static("BMW-modul i fase 2.", classes="hint")
+        yield Static(
+            "[b yellow]⚠ UVERIFICERET:[/] modul-adresser, -navne, DTC-statusbetydning (KWP) og "
+            "DTC-tekster er ikke bekræftet mod bilen. Koder vises som hex + rå bytes.\n"
+            "[dim]D-CAN (0x6F1 + ext. adresse) findes på OBD-stikket fra 03/2007. "
+            "Taster: s = hurtig-scan · S = fuld scan 0x00-0x7F · m = læs fejlhukommelse "
+            "(live-data pauses imens)[/dim]",
+            id="bmw-hint",
+        )
+        with Horizontal(id="bmw-body"):
+            with Vertical(id="bmw-left"):
+                yield Label("Moduler", classes="pane-title")
+                yield DataTable(id="bmw-mod-table", cursor_type="row", zebra_stripes=True)
+                yield Label("Skrive-funktioner", classes="pane-title")
+                yield Static(stub_text(), id="bmw-stubs")
+            with Vertical(id="bmw-right"):
+                yield Label("Fejlhukommelse pr. modul", classes="pane-title")
+                yield DataTable(id="bmw-dtc-table", cursor_type="row", zebra_stripes=True)
+        yield Static("", id="bmw-progress")
 
     def on_mount(self) -> None:
         lt = self.query_one("#live-table", DataTable)
@@ -157,6 +185,18 @@ class ScannerApp(App[None]):
         ft.add_column("PID", width=4)
         ft.add_column("Navn", width=30)
         ft.add_column("Værdi", width=18)
+        mt = self.query_one("#bmw-mod-table", DataTable)
+        mt.add_column("Adr", width=4)
+        mt.add_column("Navn (kandidat)", width=40)
+        mt.add_column("Probe-svar", width=14)
+        mt.add_column("Rå", width=14)
+        bt = self.query_one("#bmw-dtc-table", DataTable)
+        bt.add_column("Modul", width=5)
+        bt.add_column("Protokol", width=9)
+        bt.add_column("Kode", width=7)
+        bt.add_column("Status", width=32)
+        bt.add_column("Rå", width=12)
+        bt.add_column("Tekst", width=14)
         self.scanner.raw.observers.append(self._on_raw)
         self._refresh_status()
         self.set_interval(0.5, self._refresh_status)
@@ -430,6 +470,96 @@ class ScannerApp(App[None]):
             self.notify(f"{where}: intet positivt svar på mode 04", severity="warning")
         self.diag_worker()
 
+    # -- BMW -----------------------------------------------------------------
+    def action_bmw_scan(self, full: bool) -> None:
+        if not self.connected:
+            self.notify("Ikke forbundet", severity="warning")
+            return
+        self.action_tab("tab-bmw")
+        self.bmw_scan_worker(full)
+
+    def action_bmw_dtcs(self) -> None:
+        if not self.connected:
+            self.notify("Ikke forbundet", severity="warning")
+            return
+        if not self.scanner.bmw_modules:
+            self.notify("Scan moduler først (s)", severity="warning")
+            return
+        self.action_tab("tab-bmw")
+        self.bmw_dtc_worker()
+
+    def _bmw_progress(self, text: str) -> None:
+        self.query_one("#bmw-progress", Static).update(text)
+
+    @work(exclusive=True, group="bmw")
+    async def bmw_scan_worker(self, full: bool) -> None:
+        was_paused, self.paused = self.paused, True
+        mt = self.query_one("#bmw-mod-table", DataTable)
+        mt.clear()
+
+        def prog(i: int, n: int, p: object) -> None:
+            self._bmw_progress(f"Scanner {i}/{n} …")
+
+        try:
+            probes = await self.scanner.bmw_scan(full=full, progress=prog)
+        except (TransportError, BlockedCommand) as e:
+            self._bmw_progress(f"[red]Fejl: {e}[/red]")
+            return
+        finally:
+            self.paused = was_paused
+        for p in probes:
+            if not p.present:
+                continue
+            mt.add_row(
+                f"{p.addr:02X}",
+                Text(p.name, style="" if p.verified else "yellow"),
+                p.response,
+                " | ".join(p.raw),
+            )
+        n = len(self.scanner.bmw_modules)
+        self._bmw_progress(
+            f"{n} modul(er) svarede af {len(probes)} adresser. Tryk [b]m[/b] for fejlhukommelse."
+            if n
+            else "[yellow]Ingen moduler svarede på D-CAN (bil før 03/2007? tænding?)[/yellow]"
+        )
+
+    @work(exclusive=True, group="bmw")
+    async def bmw_dtc_worker(self) -> None:
+        was_paused, self.paused = self.paused, True
+        bt = self.query_one("#bmw-dtc-table", DataTable)
+        bt.clear()
+
+        def prog(i: int, n: int, m: object) -> None:
+            self._bmw_progress(f"Læser fejlhukommelse {i}/{n} …")
+
+        try:
+            mods = await self.scanner.bmw_read_dtcs(progress=prog)
+        except (TransportError, BlockedCommand) as e:
+            self._bmw_progress(f"[red]Fejl: {e}[/red]")
+            return
+        finally:
+            self.paused = was_paused
+        total = 0
+        for m in mods:
+            if m.error:
+                bt.add_row(f"{m.addr:02X}", m.dialect, "—", Text(m.error, style="red"), "", "")
+                continue
+            if not m.dtcs:
+                bt.add_row(
+                    f"{m.addr:02X}", m.dialect, "—", Text("ingen fejl", style="green"), "", ""
+                )
+            for d in m.dtcs:
+                total += 1
+                bt.add_row(
+                    f"{m.addr:02X}",
+                    m.dialect,
+                    Text(d.code_hex, style="bold"),
+                    d.status_text,
+                    d.raw.hex(" ").upper(),
+                    Text("UVERIFICERET", style="yellow"),
+                )
+        self._bmw_progress(f"{total} fejlkode(r) i {len(mods)} modul(er) — gemt i sessionslog")
+
     # -- vehicle -------------------------------------------------------------
     def _render_vehicle(self) -> None:
         s = self.scanner
@@ -457,25 +587,41 @@ class ScannerApp(App[None]):
     @on(TabbedContent.TabActivated)
     def _tab_changed(self, event: TabbedContent.TabActivated) -> None:
         if event.pane.id == "tab-logs":
-            self._refresh_logs()
+            self.run_worker(self._refresh_logs(), group="logs", exclusive=True)
 
-    def _refresh_logs(self) -> None:
+    async def _refresh_logs(self) -> None:
         lv = self.query_one("#log-list", ListView)
-        lv.clear()
+        await lv.clear()
         self._log_paths = list_sessions(self.scanner.log_dir)[:200]
+        items = []
         for p in self._log_paths:
+            summ = self._summary_cache.get(p)
+            # the current session is still growing; others are cached by mtime
             try:
-                summ = summarize(read_session(p))
+                mtime = p.stat().st_mtime
+                if summ is None or summ[0] != mtime:
+                    summ = (mtime, summarize(read_session(p)))
+                    self._summary_cache[p] = summ
+                text = summ[1]
             except OSError:
-                summ = "(kan ikke læses)"
-            lv.append(ListItem(Label(f"{p.stem.removeprefix('session-')}\n[dim]{summ}[/dim]")))
-        if not self._log_paths:
-            lv.append(ListItem(Label("Ingen sessioner endnu")))
+                text = "(kan ikke læses)"
+            label = Label(f"{p.stem.removeprefix('session-')}\n[dim]{text}[/dim]")
+            items.append(ListItem(label))
+        if not items:
+            items.append(ListItem(Label("Ingen sessioner endnu")))
+        await lv.extend(items)
+        if self._log_paths:
+            lv.index = 0
+            self._show_log(0)
 
     @on(ListView.Highlighted, "#log-list")
     def _log_selected(self, event: ListView.Highlighted) -> None:
         idx = event.list_view.index
-        if idx is None or idx >= len(self._log_paths):
+        if idx is not None:
+            self._show_log(idx)
+
+    def _show_log(self, idx: int) -> None:
+        if idx >= len(self._log_paths):
             return
         view = self.query_one("#log-view", RichLog)
         view.clear()
@@ -505,6 +651,31 @@ def format_record(rec: dict) -> list[str]:
     if t in ("clear_dtc", "clear_dtc_request"):
         out.append(f"  mock={rec.get('mock')}  positivt svar={rec.get('positive_response', '-')}")
         return out
+    if t == "readiness":
+        for ecu, r in rec.get("ecus", {}).items():
+            out.append(
+                f"  ECU {ecu}: MIL {'TÆNDT' if r['mil_on'] else 'slukket'}, "
+                f"{r['dtc_count']} DTC(s), rå {r['raw']}"
+            )
+            for m in r["monitors"]:
+                if m["supported"]:
+                    out.append(
+                        f"      {m['name']:<24} {'complete' if m['complete'] else 'INCOMPLETE'}"
+                    )
+        return out
+    if t == "bmw_scan":
+        for m in rec.get("present", []):
+            out.append(f"  0x{m['addr']}  {m['name']:<44} {m['response']}")
+        return out or ["  (ingen moduler svarede)"]
+    if t == "bmw_dtcs":
+        for m in rec.get("modules", []):
+            out.append(f"  0x{m['addr']} {m['name']} [{m['dialect']}] {m.get('error') or ''}")
+            for d in m["dtcs"]:
+                out.append(
+                    f"      {d['code']}  status {d['status']} ({d['status_text']})  "
+                    f"rå {d['raw']}  — tekst UVERIFICERET"
+                )
+        return out
     if t == "freeze_frame":
         for f in rec.get("frames", []):
             out.append(f"  udløst af {f['dtc']} (ECU {f['ecu']})")
@@ -516,3 +687,10 @@ def format_record(rec: dict) -> list[str]:
             continue
         out.append(f"  {k}: {v}")
     return out
+
+
+def stub_text() -> str:
+    from carly_scanner.profiles.bmw.stubs import NOT_IMPLEMENTED, STUBS
+
+    lines = [f"✖ {label}" for label in STUBS.values()]
+    return "\n".join(lines) + f"\n[red]Alle: {NOT_IMPLEMENTED}[/red]"

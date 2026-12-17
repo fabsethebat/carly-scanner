@@ -380,8 +380,9 @@ class Obd2:
         return out
 
     async def _req(self, payload: bytes, expect: int | None = None) -> list[EcuMessage]:
-        await self.s.obd_addressing()
-        res = await self.s.request(payload, expect=expect)
+        async with self.s.transaction():
+            await self.s.obd_addressing()
+            res = await self.s.request(payload, expect=expect)
         want = payload[0] + 0x40
         return [m for m in res.messages if m.data and m.data[0] == want and m.complete]
 

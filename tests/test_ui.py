@@ -42,3 +42,14 @@ async def test_tui_real_clear_blocked(tmp_path):
         await pilot.press("c")
         assert await _wait(lambda: isinstance(app.screen, MessageScreen))
     assert "04" not in m.sent
+
+
+async def test_tui_bmw_tab(tmp_path):
+    app = ScannerApp(Scanner(MockElm(), log_dir=tmp_path))
+    async with app.run_test(size=(160, 45)) as pilot:
+        assert await _wait(lambda: app.connected)
+        await pilot.press("s")
+        assert await _wait(lambda: app.query_one("#bmw-mod-table", DataTable).row_count == 5)
+        await pilot.press("m")
+        assert await _wait(lambda: app.query_one("#bmw-dtc-table", DataTable).row_count >= 6)
+        assert not app.paused  # live polling resumed afterwards
