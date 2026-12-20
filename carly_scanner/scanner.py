@@ -25,8 +25,9 @@ from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import RawLog, Session, SessionInfo
 from carly_scanner.core.transport.base import Transport, TransportError
 from carly_scanner.data.dtc_generic import describe
-from carly_scanner.profiles.bmw import BmwDcan, ModuleDtcs, ModuleProbe
-from carly_scanner.profiles.bmw.modules import FULL_SCAN, QUICK_SCAN
+from carly_scanner.profiles.bmw import BmwDcan, ChassisInfo, ModuleDtcs, ModuleProbe, assess
+from carly_scanner.profiles.bmw.chassis import CHASSIS_CHOICES
+from carly_scanner.profiles.bmw.modules import FULL_SCAN
 
 # Gauge order on the live screen (only the ones the car supports are shown).
 FAVORITE_PIDS = [
@@ -81,11 +82,17 @@ class Scanner:
         log_dir: Path | None = None,
         raw: RawLog | None = None,
         write_logs: bool = True,
+        chassis: str = "auto",
     ) -> None:
+        if chassis.lower() not in CHASSIS_CHOICES:
+            raise ValueError(f"chassis must be one of {CHASSIS_CHOICES}")
         self.transport = transport
+        self.chassis_choice = chassis.lower()
+        # Set on connect (needs the VIN); until then the E table is in effect.
+        self.chassis: ChassisInfo = assess(self.chassis_choice, None)
         self.session = Session(transport, protocol=protocol, allow_clear=allow_clear, raw=raw)
         self.obd = Obd2(self.session)
-        self.bmw = BmwDcan(self.session)
+        self.bmw = BmwDcan(self.session, table=self.chassis.table)
         self.bmw_modules: list[ModuleProbe] = []
         self.log_dir = log_dir
         self.write_logs = write_logs
@@ -140,12 +147,33 @@ class Scanner:
             voltage=info.voltage,
             vin=self.vehicle.vin,
             calibration_ids=self.vehicle.calibration_ids,
+            chassis=self.chassis_choice,
             ecu_names={f"{k:03X}": v for k, v in self.vehicle.ecu_names.items()},
             supported_pids={
                 f"{k:03X}": sorted(f"{p:02X}" for p in v) for k, v in self.obd.supported.items()
             },
         )
+        self._select_chassis()
         return info
+
+    def _select_chassis(self) -> None:
+        """Pick the module table from ``--chassis`` + the VIN's model year."""
+        self.chassis = assess(self.chassis_choice, self.vehicle.vin)
+        self.bmw.table = self.chassis.table
+        self.raw.add("info", f"BMW chassis: {self.chassis.summary()}")
+        for n in self.chassis.notes:
+            self.raw.add("warning" if n.level == "warning" else "info", n.text)
+        self._log(
+            "chassis",
+            choice=self.chassis.choice,
+            table=self.chassis.table.title,
+            vin_year_code=self.chassis.year_code,
+            model_years=self.chassis.model_years,
+            clear=self.chassis.clear,
+            pre_2007=self.chassis.pre_2007,
+            g_series=self.chassis.g_series,
+            notes=[n.text for n in self.chassis.notes],
+        )
 
     async def close(self) -> None:
         self._log("session_end", commands=self.session.stats.commands)
@@ -228,11 +256,18 @@ class Scanner:
         full: bool = False,
         progress: Callable[[int, int, ModuleProbe], None] | None = None,
     ) -> list[ModuleProbe]:
-        probes = await self.bmw.scan(FULL_SCAN if full else QUICK_SCAN, progress)
+        addrs = FULL_SCAN if full else self.bmw.table.quick_scan
+        if not addrs:
+            self.raw.add(
+                "warning",
+                f"{self.bmw.table.title}: no quick-scan list — use the full scan (0x00-0x7F)",
+            )
+        probes = await self.bmw.scan(addrs, progress)
         self.bmw_modules = [p for p in probes if p.present]
         self._log(
             "bmw_scan",
             full=full,
+            table=self.bmw.table.title,
             note="module names UNVERIFIED",
             present=[
                 {"addr": f"{p.addr:02X}", "name": p.name, "response": p.response, "raw": p.raw}

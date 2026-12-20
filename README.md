@@ -143,6 +143,9 @@ python -m carly_scanner [tui|dump|scan-ble|bench] [transport] [options]
 | `--log-dir DIR` | Where session logs are saved (default `~/.local/share/carly_scanner/sessions`) |
 | `--no-log` | Don't save session logs |
 | `--bmw` | `dump` only: also scan BMW D-CAN modules |
+| `--full-scan` | `dump --bmw` only: probe every address 0x00–0x7F instead of the quick-scan list |
+| `--chassis auto\|e\|f\|g` | BMW module table (labels + quick-scan list). `auto` (default) reads the model year from the VIN; if it doesn't settle the chassis, the E-series table is used and the console says so. `g` only shows the G-series warning (no table) |
+| `--mock-car e\|e-pre2007\|f` | Mock: simulated car (default `f` with `--chassis f`, else `e`) |
 | `--mock-latency S` | Mock: simulated round trip per request (default 0.03) |
 | `--mock-tail S` | Mock: simulated ELM wait for extra ECUs (default 0.05) |
 
@@ -179,8 +182,9 @@ module address as ISO-TP extended address (`ATCEA`), responses on 0x600+address.
 - Service/CBS reset, coding, coding backup and adaptation reset exist only as stubs and are
   **not implemented** (they require writes).
 
-Confirm a module name by comparing with a known-good tool, then move it from
-`CANDIDATES` to `VERIFIED` in `carly_scanner/profiles/bmw/modules.py`.
+Confirm a module name by comparing with a known-good tool, then move it from the table's
+`candidates` to its `verified` dict in `carly_scanner/profiles/bmw/modules.py` (one table
+per generation: `E_SERIES`, `F_SERIES`).
 
 ## Safety model (read-only)
 

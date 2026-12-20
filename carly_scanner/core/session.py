@@ -51,7 +51,7 @@ quiet_raw: contextvars.ContextVar[bool] = contextvars.ContextVar("quiet_raw", de
 @dataclass
 class RawEntry:
     ts: float
-    kind: str  # "tx", "rx", "info", "error", "blocked"
+    kind: str  # "tx", "rx", "info", "warning", "error", "blocked"
     text: str
     quiet: bool = False
 
@@ -64,7 +64,7 @@ class RawLog:
         self.observers: list[Callable[[RawEntry], None]] = []
 
     def add(self, kind: str, text: str) -> None:
-        quiet = quiet_raw.get() and kind not in ("error", "blocked")
+        quiet = quiet_raw.get() and kind not in ("warning", "error", "blocked")
         e = RawEntry(time.time(), kind, text, quiet)
         self.entries.append(e)
         for cb in list(self.observers):

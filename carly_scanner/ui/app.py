@@ -41,6 +41,7 @@ RAW_STYLE = {
     "tx": "bold cyan",
     "rx": "green",
     "info": "dim",
+    "warning": "bold yellow",
     "error": "bold red",
     "blocked": "bold white on red",
 }
@@ -70,6 +71,7 @@ class ScannerApp(App[None]):
     #dtc-summary { padding: 0 1; height: auto; }
     #vehicle-info { padding: 0 1; height: auto; }
     #bmw-hint { padding: 0 1; height: auto; border-bottom: solid $warning 40%; }
+    #bmw-chassis { padding: 0 1; height: auto; }
     #bmw-left { width: 2fr; }
     #bmw-right { width: 3fr; }
     #bmw-mod-table { height: 1fr; }
@@ -156,6 +158,7 @@ class ScannerApp(App[None]):
             "(live data is paused meanwhile)[/dim]",
             id="bmw-hint",
         )
+        yield Static("Chassis: (connect to read the VIN)", id="bmw-chassis")
         with Horizontal(id="bmw-body"):
             with Vertical(id="bmw-left"):
                 yield Label("Modules", classes="pane-title")
@@ -188,10 +191,12 @@ class ScannerApp(App[None]):
         ft.add_column("Name", width=30)
         ft.add_column("Value", width=18)
         mt = self.query_one("#bmw-mod-table", DataTable)
-        mt.add_column("Addr", width=4)
-        mt.add_column("Name (candidate)", width=40)
-        mt.add_column("Probe reply", width=14)
-        mt.add_column("Raw", width=14)
+        mt.add_column("Addr", width=4, key="addr")
+        mt.add_column("Name (candidate)", width=40, key="name")
+        mt.add_column("Probe reply", width=14, key="probe")
+        mt.add_column("Dialect", width=9, key="dialect")
+        mt.add_column("DTCs", width=4, key="dtcs")
+        mt.add_column("Error", width=20, key="error")
         bt = self.query_one("#bmw-dtc-table", DataTable)
         bt.add_column("Module", width=6)
         bt.add_column("Protocol", width=9)
@@ -282,6 +287,7 @@ class ScannerApp(App[None]):
         self._status_extra = ""
         await self._build_gauges()
         self._render_vehicle()
+        self._render_chassis()
         self.poll_worker()
         self.diag_worker()
         self.on_connected()
@@ -489,6 +495,28 @@ class ScannerApp(App[None]):
         self.diag_worker()
 
     # -- BMW -----------------------------------------------------------------
+    def _render_chassis(self) -> None:
+        ch = self.scanner.chassis
+        lines = [f"[b]Chassis:[/b] {ch.summary()}"]
+        for n in ch.notes:
+            if n.level == "warning":
+                lines.append(f"[b red]⚠ {n.text}[/b red]")
+        self.query_one("#bmw-chassis", Static).update("\n".join(lines))
+        if ch.pre_2007:
+            self.notify(
+                "Pre-03/2007 E-series: modules are on K-line — only engine OBD-II will work.",
+                title="BMW modules not reachable",
+                severity="warning",
+                timeout=12,
+            )
+        elif ch.g_series:
+            self.notify(
+                "G-series: module access expected to be limited (DoIP).",
+                title="BMW G-series",
+                severity="warning",
+                timeout=12,
+            )
+
     def action_bmw_scan(self, full: bool) -> None:
         if not self.connected:
             self.notify("Not connected", severity="warning")
@@ -532,7 +560,10 @@ class ScannerApp(App[None]):
                 f"{p.addr:02X}",
                 Text(p.name, style="" if p.verified else "yellow"),
                 p.response,
-                " | ".join(p.raw),
+                "",
+                "",
+                "",
+                key=f"{p.addr:02X}",
             )
         n = len(self.scanner.bmw_modules)
         self._bmw_progress(
@@ -559,7 +590,14 @@ class ScannerApp(App[None]):
         finally:
             self.paused = was_paused
         total = 0
+        mt = self.query_one("#bmw-mod-table", DataTable)
         for m in mods:
+            # per-module summary in the module table: dialect, DTC count, error
+            with contextlib.suppress(Exception):  # row may be gone after a rescan
+                key = f"{m.addr:02X}"
+                mt.update_cell(key, "dialect", m.dialect)
+                mt.update_cell(key, "dtcs", "—" if m.error else str(len(m.dtcs)))
+                mt.update_cell(key, "error", Text(m.error or "", style="red"))
             if m.error:
                 bt.add_row(f"{m.addr:02X}", m.dialect, "—", Text(m.error, style="red"), "", "")
                 continue
@@ -685,13 +723,23 @@ def format_record(rec: dict) -> list[str]:
                         f"      {m['name']:<24} {'complete' if m['complete'] else 'INCOMPLETE'}"
                     )
         return out
+    if t == "chassis":
+        out.append(
+            f"  {rec.get('table')} (choice {rec.get('choice')}), "
+            f"model year {rec.get('model_years') or 'unknown'}"
+        )
+        for n in rec.get("notes", []):
+            out.append(f"    {n}")
+        return out
     if t == "bmw_scan":
         for m in rec.get("present", []):
             out.append(f"  0x{m['addr']}  {m['name']:<44} {m['response']}")
         return out or ["  (no modules answered)"]
     if t == "bmw_dtcs":
         for m in rec.get("modules", []):
-            out.append(f"  0x{m['addr']} {m['name']} [{m['dialect']}] {m.get('error') or ''}")
+            n = "—" if m.get("error") else f"{len(m['dtcs'])} DTC(s)"
+            err = f"  error: {m['error']}" if m.get("error") else ""
+            out.append(f"  0x{m['addr']} {m['name']} [{m['dialect']}] {n}{err}")
             for d in m["dtcs"]:
                 out.append(
                     f"      {d['code']}  status {d['status']} ({d['status_text']})  "

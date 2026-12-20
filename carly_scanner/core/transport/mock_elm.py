@@ -18,7 +18,10 @@ from dataclasses import dataclass, field
 
 from carly_scanner.core.transport.base import Transport
 
-MOCK_VIN = "MOCK0VIN000E87001"
+MOCK_VIN = "MOCK0VIN000E87001"  # position 10 is "0": no model year (auto → E fallback)
+MOCK_VIN_E_PRE2007 = "MOCK0VIN05E870001"  # position 10 "5" → model year 2005
+MOCK_VIN_F = "MOCK0VIN0DF300001"  # position 10 "D" → model year 2013
+MOCK_CARS = ("e", "e-pre2007", "f")
 
 
 def _bitmap(pids: set[int], base: int) -> bytes:
@@ -65,7 +68,7 @@ class MockModule:
 class MockVehicle:
     """Generates responses. Time-varying live data based on a wall clock."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, vin: str = MOCK_VIN) -> None:
         self.t0 = time.monotonic()
         self.dme = MockEcu(
             "DME",
@@ -115,7 +118,7 @@ class MockVehicle:
             pending=["P0420"],
             permanent=["P0171"],
             freeze_dtc="P0171",
-            vin=MOCK_VIN,
+            vin=vin,
             ecu_name="ECM\x00-MOCK DME",
             calid="MOCKCAL000000001",
         )
@@ -135,6 +138,31 @@ class MockVehicle:
             0x40: MockModule(0x40, "kwp", [(0xA0B100, 0x2C)], b"MOCK-CAS"),
             0x60: MockModule(0x60, "uds", [(0x930000, 0x09), (0x931100, 0x01)], b"MOCK-KOMBI"),
         }
+
+    @classmethod
+    def preset(cls, car: str = "e") -> MockVehicle:
+        """``e``: E87 with D-CAN (default) · ``e-pre2007``: E-series built before
+        03/2007 (engine OBD-II only, no D-CAN modules) · ``f``: F-series-like car
+        (UDS-only modules, some at addresses the E car doesn't use)."""
+        if car == "e":
+            return cls()
+        if car == "e-pre2007":
+            v = cls(vin=MOCK_VIN_E_PRE2007)
+            v.modules = {}  # modules are on K-line: nothing answers on D-CAN
+            return v
+        if car == "f":
+            v = cls(vin=MOCK_VIN_F)
+            v.modules = {
+                0x10: MockModule(0x10, "uds", [], b"MOCK-ZGW"),
+                0x12: MockModule(0x12, "uds", [(0x1B2F00, 0x2F)], b"MOCK-DME-F"),
+                0x29: MockModule(0x29, "uds", [], b"MOCK-DSC-F"),
+                0x30: MockModule(0x30, "uds", [(0x482A10, 0x08)], b"MOCK-EPS"),
+                0x40: MockModule(0x40, "uds", [(0x80241A, 0x09)], b"MOCK-FEM"),
+                0x60: MockModule(0x60, "uds", [], b"MOCK-KOMBI-F"),
+                0x63: MockModule(0x63, "uds", [(0xB7F3A2, 0x08), (0xB7F3A3, 0x01)], b"MOCK-HU"),
+            }
+            return v
+        raise ValueError(f"unknown mock car {car!r}; expected one of {MOCK_CARS}")
 
     # -- live data ------------------------------------------------------
     def _t(self) -> float:
