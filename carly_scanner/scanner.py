@@ -25,7 +25,14 @@ from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import RawLog, Session, SessionInfo
 from carly_scanner.core.transport.base import Transport, TransportError
 from carly_scanner.data.dtc_generic import describe
-from carly_scanner.profiles.bmw import BmwDcan, ChassisInfo, ModuleDtcs, ModuleProbe, assess
+from carly_scanner.profiles.bmw import (
+    BmwDcan,
+    ChassisInfo,
+    ModuleDtcs,
+    ModuleProbe,
+    assess,
+    dtc_texts,
+)
 from carly_scanner.profiles.bmw.chassis import CHASSIS_CHOICES
 from carly_scanner.profiles.bmw.modules import FULL_SCAN
 
@@ -83,6 +90,7 @@ class Scanner:
         raw: RawLog | None = None,
         write_logs: bool = True,
         chassis: str = "auto",
+        dtc_texts_path: Path | None = None,
     ) -> None:
         if chassis.lower() not in CHASSIS_CHOICES:
             raise ValueError(f"chassis must be one of {CHASSIS_CHOICES}")
@@ -99,6 +107,8 @@ class Scanner:
         self.log: SessionLog | None = None
         self.vehicle = VehicleInfo()
         self.live_cycle_time = 0.0
+        # Optional user-supplied BMW fault texts (~/.config/carly_scanner/bmw_dtc_texts.json)
+        self.dtc_texts = dtc_texts.load(dtc_texts_path)
 
     @property
     def raw(self) -> RawLog:
@@ -128,6 +138,12 @@ class Scanner:
         if self.write_logs:
             self.log = SessionLog(self.log_dir, transport=self.transport.name)
         info = await self.session.connect()
+        if self.dtc_texts.error:
+            self.raw.add("warning", f"BMW DTC text file ignored: {self.dtc_texts.error}")
+        elif len(self.dtc_texts):
+            self.raw.add(
+                "info", f"{len(self.dtc_texts)} BMW DTC text(s) from {self.dtc_texts.path}"
+            )
         await self.obd.discover_pids()
         try:
             await self.obd.calibrate_count_digit()
@@ -298,6 +314,7 @@ class Scanner:
                             "code": d.code_hex,
                             "status": f"{d.status:02X}",
                             "status_text": d.status_text,
+                            "user_text": self.dtc_texts.lookup(m.addr, d.code_hex),
                             "raw": d.raw,
                         }
                         for d in m.dtcs

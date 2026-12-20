@@ -68,6 +68,26 @@ class ChassisInfo:
             return "unknown"
         return " or ".join(str(y) for y in self.model_years)
 
+    def banner_warnings(self) -> list[str]:
+        """Short one-line forms of the warnings, for the TUI banner (the full
+        texts go to the raw console and the session log)."""
+        out = []
+        years = self.model_years
+        single = years[0] if len(years) == 1 else None
+        if self.pre_2007:
+            out.append("Pre-03/2007 E-series: modules are on K-line → engine OBD-II only")
+        if self.g_series:
+            out.append(
+                "G-series: module access limited (DoIP) — generic OBD-II still runs"
+                if self.choice == "g"
+                else "If this is a G-series: module access limited (DoIP)"
+            )
+        if self.choice == "auto" and not self.clear:
+            out.append("Chassis unclear from VIN → E-series labels (--chassis f for F-series)")
+        if self.choice == "f" and single is not None and single < F_SERIES_FIRST_YEAR:
+            out.append(f"Model year {single} predates the F-series — check --chassis")
+        return out
+
     def summary(self) -> str:
         how = "chosen" if self.choice != "auto" else ("auto" if self.clear else "auto, fallback")
         return f"{self.table.title} table ({how}); model year {self.model_year_text}"

@@ -40,6 +40,17 @@ class ModuleProbe:
     response: str  # describe() of the probe
     raw: list[str] = field(default_factory=list)
 
+    @property
+    def short(self) -> str:
+        """Compact probe result for narrow tables: OK / NRC 0x11 / error / —."""
+        if self.response == "positive":
+            return "OK"
+        if self.response.startswith("NRC 0x"):
+            return self.response[:8]
+        if self.response.startswith("error"):
+            return "error"
+        return "—"
+
 
 @dataclass
 class ModuleDtcs:

@@ -12,6 +12,7 @@ from textual import on, work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Grid, Horizontal, Vertical, VerticalScroll
+from textual.content import Content
 from textual.css.query import NoMatches
 from textual.widgets import (
     DataTable,
@@ -32,6 +33,7 @@ from carly_scanner.core.obd2 import PIDS
 from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import RawEntry, quiet_raw
 from carly_scanner.core.transport.base import TransportError
+from carly_scanner.profiles.bmw.modules import UNVERIFIED
 from carly_scanner.scanner import DtcView, Scanner
 from carly_scanner.ui.screens import ConfirmClearScreen, MessageScreen
 from carly_scanner.ui.widgets import Gauge
@@ -46,11 +48,46 @@ RAW_STYLE = {
     "blocked": "bold white on red",
 }
 TABLE_REFRESH_EVERY = 5  # live: non-gauge PIDs are refreshed every N cycles
+UNVERIFIED_MARK = Text("?", style="bold yellow")  # per-row marker; banner explains it
+CONSOLE_STATES = ("normal", "big", "hidden")
+
+
+def short_module_name(name: str) -> str:
+    """Module label without the trailing UNVERIFIED (the row marker shows it)."""
+    return name.removesuffix(f" — {UNVERIFIED}")
+
+
+def module_abbrev(name: str) -> str:
+    """'DME / DDE (engine) — UNVERIFIED' → 'DME / DDE'."""
+    return short_module_name(name).split(" (", 1)[0]
+
+
+def short_protocol(name: str) -> str:
+    """'ISO 15765-4 CAN (11 bit, 500 kbaud)' → 'CAN 11/500'."""
+    if "CAN (" in name:
+        bits = name.split("(", 1)[1].split(" bit", 1)[0]
+        rate = name.rsplit(", ", 1)[-1].split(" kbaud", 1)[0]
+        return f"CAN {bits}/{rate}"
+    return name
+
+
+def uds_status_short(status: int, dialect: str) -> str:
+    """Compact DTC status: hex + the three bits people act on (UDS only;
+    the KWP status meaning is UNVERIFIED, so only the hex is shown)."""
+    if not dialect.startswith("UDS"):
+        return f"{status:02X}"
+    flags = [
+        n for bit, n in ((0x01, "failed"), (0x04, "pending"), (0x08, "confirmed")) if status & bit
+    ]
+    return f"{status:02X} " + "+".join(flags) if flags else f"{status:02X}"
 
 
 class ScannerApp(App[None]):
     TITLE = "Carly Scanner"
     SUB_TITLE = "OBD-II · BMW D-CAN · read-only"
+    # Size classes on the Screen, used by the CSS below.
+    HORIZONTAL_BREAKPOINTS = [(0, "-narrow"), (90, "-medium"), (120, "-wide")]
+    VERTICAL_BREAKPOINTS = [(0, "-short"), (36, "-tall")]
 
     CSS = """
     Screen { layout: vertical; }
@@ -59,31 +96,49 @@ class ScannerApp(App[None]):
     #status.real { background: $success 25%; }
     #status.down { background: $error 40%; }
     TabbedContent { height: 1fr; }
-    #gauges { grid-size: 4; grid-gutter: 0 1; height: auto; }
-    #live-table { height: 1fr; }
+    #gauges { grid-size: 4; grid-gutter: 0 1; height: auto; max-height: 60%; }
+    Screen.-medium #gauges, Screen.-narrow #gauges { grid-size: 3; }
+    Screen.-short Gauge { height: 2; border: none; }
+    Screen.-short #gauges { max-height: 8; }
+    Screen.-short #live-hint { display: none; }
+    #live-table { height: 1fr; min-height: 5; }
     .pane-title { text-style: bold; color: $accent; padding: 0 1; }
     .hint { color: $text-muted; padding: 0 1; }
     #dtc-left { width: 3fr; }
     #dtc-right { width: 2fr; }
+    Screen.-narrow #dtc-left, Screen.-narrow #dtc-right { width: 1fr; }
     #dtc-table { height: 1fr; }
     #ready-table { height: auto; max-height: 16; }
     #ff-table { height: 1fr; }
     #dtc-summary { padding: 0 1; height: auto; }
     #vehicle-info { padding: 0 1; height: auto; }
-    #bmw-hint { padding: 0 1; height: auto; border-bottom: solid $warning 40%; }
-    #bmw-chassis { padding: 0 1; height: auto; }
-    #bmw-left { width: 2fr; }
-    #bmw-right { width: 3fr; }
-    #bmw-mod-table { height: 1fr; }
-    #bmw-dtc-table { height: 1fr; }
-    #bmw-stubs { height: auto; padding: 0 1; color: $text-muted; }
+    #bmw-hint { padding: 0 1; height: auto; }
+    #bmw-keys { padding: 0 1; height: auto; color: $text-muted; }
+    Screen.-short #bmw-keys { display: none; }
+    #bmw-chassis { padding: 0 1; height: auto; max-height: 3; }
+    #bmw-body { height: 1fr; }
+    #bmw-left { width: 1fr; }
+    #bmw-right { width: 1fr; }
+    #bmw-mod-table { height: 1fr; min-height: 4; }
+    #bmw-dtc-table { height: 1fr; min-height: 4; }
+    /* the write-functions panel gives way first: one line on short screens */
+    #bmw-stubs { height: auto; max-height: 6; padding: 0 1; color: $text-muted; }
+    #bmw-stubs-short { height: 1; padding: 0 1; color: $text-muted; display: none; }
+    Screen.-short #bmw-stubs, Screen.-short #bmw-stubs-title { display: none; }
+    Screen.-short #bmw-stubs-short { display: block; }
+    /* narrow terminals: stack the two panels */
+    Screen.-narrow #bmw-body, Screen.-medium #bmw-body { layout: vertical; }
+    Screen.-narrow #bmw-left, Screen.-narrow #bmw-right,
+    Screen.-medium #bmw-left, Screen.-medium #bmw-right { width: 100%; height: 1fr; }
     #bmw-progress { height: 1; padding: 0 1; }
     #log-list { width: 46; border-right: solid $primary 30%; }
+    Screen.-narrow #log-list { width: 30; }
     #log-view { width: 1fr; }
     #console {
         height: 10; border-top: solid $primary 50%; background: $surface-darken-1;
     }
-    #console.big { height: 24; }
+    Screen.-short #console { height: 6; }
+    #console.big, Screen.-short #console.big { height: 50%; }
     #console.hidden { display: none; }
     """
 
@@ -91,7 +146,7 @@ class ScannerApp(App[None]):
         Binding("r", "read_dtcs", "Read codes"),
         Binding("c", "clear_dtcs", "Clear codes"),
         Binding("p", "toggle_poll", "Pause/start live"),
-        Binding("f2", "toggle_console", "Console size"),
+        Binding("f2", "toggle_console", "Console: size/off"),
         Binding("f3", "toggle_quiet", "Show/hide polling in console"),
         Binding("ctrl+l", "clear_console", "Clear console", show=False),
         Binding("ctrl+r", "reconnect", "Reconnect", show=False),
@@ -120,6 +175,13 @@ class ScannerApp(App[None]):
         self._status_extra = "connecting…"
         self._summary_cache: dict[Path, tuple[float, str]] = {}
 
+    def format_title(self, title: str, sub_title: str) -> Content:
+        # Textual joins with " — "; the em dash is ambiguous-width and some
+        # terminals draw it over the space before it ("Carly Scanner—").
+        if not sub_title:
+            return Content(title)
+        return Content.assemble(title, (" · ", "dim"), Content(sub_title).stylize("dim"))
+
     # -- layout --------------------------------------------------------------
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -127,7 +189,11 @@ class ScannerApp(App[None]):
         with TabbedContent(initial="tab-live"):
             with TabPane("1 Live", id="tab-live"):
                 yield Grid(id="gauges")
-                yield Label("Other supported PIDs (refreshed every 5th cycle)", classes="hint")
+                yield Label(
+                    "Other supported PIDs (refreshed every 5th cycle)",
+                    classes="hint",
+                    id="live-hint",
+                )
                 yield DataTable(id="live-table", cursor_type="row", zebra_stripes=True)
             with TabPane("2 Trouble codes", id="tab-dtc"), Horizontal():
                 with Vertical(id="dtc-left"):
@@ -151,59 +217,60 @@ class ScannerApp(App[None]):
 
     def compose_bmw(self) -> ComposeResult:
         yield Static(
-            "[b yellow]⚠ UNVERIFIED:[/] module addresses, names, DTC status meaning (KWP) and "
-            "DTC texts are not confirmed against the car. Codes are shown as hex + raw bytes.\n"
-            "[dim]D-CAN (0x6F1 + ext. address) is on the OBD socket from 03/2007. "
-            "Keys: s = quick scan · S = full scan 0x00-0x7F · m = read fault memory "
-            "(live data is paused meanwhile)[/dim]",
+            "[b yellow]?[/] = UNVERIFIED: not confirmed on a real car (names, addresses, codes)",
             id="bmw-hint",
+        )
+        yield Static(
+            "s quick scan · S full scan 0x00-0x7F · m fault memory (pauses live data)",
+            id="bmw-keys",
         )
         yield Static("Chassis: (connect to read the VIN)", id="bmw-chassis")
         with Horizontal(id="bmw-body"):
             with Vertical(id="bmw-left"):
                 yield Label("Modules", classes="pane-title")
                 yield DataTable(id="bmw-mod-table", cursor_type="row", zebra_stripes=True)
-                yield Label("Write functions", classes="pane-title")
+                yield Label("Write functions", classes="pane-title", id="bmw-stubs-title")
                 yield Static(stub_text(), id="bmw-stubs")
+                yield Static(stub_text(short=True), id="bmw-stubs-short")
             with Vertical(id="bmw-right"):
-                yield Label("Fault memory per module", classes="pane-title")
+                yield Label("Fault memory", classes="pane-title")
                 yield DataTable(id="bmw-dtc-table", cursor_type="row", zebra_stripes=True)
         yield Static("", id="bmw-progress")
 
     def on_mount(self) -> None:
         lt = self.query_one("#live-table", DataTable)
-        lt.add_column("PID", key="pid", width=5)
-        lt.add_column("Name", key="name", width=36)
-        lt.add_column("Value", key="val", width=26)
-        lt.add_column("Raw", key="raw", width=14)
-        lt.add_column("ECU", key="ecu", width=5)
+        lt.add_column("PID", key="pid", width=3)
+        lt.add_column("Name", key="name", width=28)
+        lt.add_column("Value", key="val", width=22)
+        lt.add_column("ECU", key="ecu", width=3)
+        lt.add_column("Raw", key="raw")  # auto width, last
         dt = self.query_one("#dtc-table", DataTable)
         dt.add_column("Code", width=7)
         dt.add_column("Status", width=10)
         dt.add_column("ECU", width=5)
         dt.add_column("Meaning")
         rt = self.query_one("#ready-table", DataTable)
-        rt.add_column("ECU", width=5)
-        rt.add_column("Monitor", width=24)
-        rt.add_column("Status", width=12)
+        rt.add_column("ECU", width=3)
+        rt.add_column("Monitor", width=20)
+        rt.add_column("Status", width=10)
         ft = self.query_one("#ff-table", DataTable)
         ft.add_column("PID", width=4)
         ft.add_column("Name", width=30)
         ft.add_column("Value", width=18)
         mt = self.query_one("#bmw-mod-table", DataTable)
-        mt.add_column("Addr", width=4, key="addr")
-        mt.add_column("Name (candidate)", width=40, key="name")
-        mt.add_column("Probe reply", width=14, key="probe")
-        mt.add_column("Dialect", width=9, key="dialect")
+        mt.add_column("Ad", width=2, key="addr")
+        mt.add_column("", width=1, key="mark")
+        mt.add_column("Name", width=28, key="name")
+        mt.add_column("Probe", width=8, key="probe")
+        mt.add_column("Dialect", width=8, key="dialect")
         mt.add_column("DTCs", width=4, key="dtcs")
-        mt.add_column("Error", width=20, key="error")
+        mt.add_column("Error", key="error")  # auto width, last
         bt = self.query_one("#bmw-dtc-table", DataTable)
-        bt.add_column("Module", width=6)
-        bt.add_column("Protocol", width=9)
-        bt.add_column("Code", width=7)
-        bt.add_column("Status", width=32)
-        bt.add_column("Raw", width=12)
-        bt.add_column("Text", width=14)
+        bt.add_column("", width=1)
+        bt.add_column("Module", width=14)
+        bt.add_column("Code", width=6)
+        bt.add_column("Status", width=22)
+        bt.add_column("Text")  # auto width, last: user text or raw bytes
         self.scanner.raw.observers.append(self._on_raw)
         self._refresh_status()
         self.set_interval(0.5, self._refresh_status)
@@ -221,15 +288,18 @@ class ScannerApp(App[None]):
         with contextlib.suppress(Exception):
             self.query_one("#console", RichLog).write(line)
 
-    def action_toggle_console(self) -> None:
+    @property
+    def console_state(self) -> str:
         c = self.query_one("#console")
-        if c.has_class("hidden"):
-            c.remove_class("hidden")
-        elif c.has_class("big"):
-            c.remove_class("big")
-            c.add_class("hidden")
-        else:
-            c.add_class("big")
+        return "hidden" if c.has_class("hidden") else "big" if c.has_class("big") else "normal"
+
+    def action_toggle_console(self) -> None:
+        """F2 cycles the raw console: normal → big → hidden (fully off) → normal."""
+        nxt = CONSOLE_STATES[(CONSOLE_STATES.index(self.console_state) + 1) % 3]
+        c = self.query_one("#console")
+        c.set_class(nxt == "big", "big")
+        c.set_class(nxt == "hidden", "hidden")
+        self.notify(f"Raw console: {nxt}" + (" (F2 to show)" if nxt == "hidden" else ""))
 
     def action_toggle_quiet(self) -> None:
         self.show_poll_in_console = not self.show_poll_in_console
@@ -255,21 +325,38 @@ class ScannerApp(App[None]):
         st.set_classes("mock" if s.is_mock else "real")
         if not self.connected:
             st.add_class("down")
-        mode = "MOCK (simulated)" if s.is_mock else f"REAL ADAPTER ({s.transport.describe()})"
-        parts = [f"● {mode}"]
+        width = st.content_size.width or (self.size.width - 2)
+        st.update(self.status_text(max(20, width)))
+
+    def status_text(self, width: int) -> str:
+        """Status line that fits ``width``. Items are dropped in a fixed order
+        when narrow — the protocol first; the mode, VIN and live rate stay."""
+        s = self.scanner
+        mode = "MOCK" if s.is_mock else f"REAL {s.transport.describe()}"
         i = s.info
+        # (drop rank: higher is dropped earlier, 0 = never, text)
+        items: list[tuple[int, str]] = [(0, f"● {mode}")]
         if self.connected:
-            parts += [i.elm_version, i.protocol_name or "?", i.voltage]
+            items.append((5, i.elm_version))
+            items.append((7, short_protocol(i.protocol_name or "?")))
+            items.append((3, i.voltage))
             if s.vehicle.vin:
-                parts.append(f"VIN {s.vehicle.vin}")
-            if not self.paused and self._poll_hz:
-                parts.append(f"live {self._poll_hz:.1f} Hz")
-            elif self.paused:
-                parts.append("live paused")
-            parts.append(f"{s.session.stats.last_latency * 1000:.0f} ms/cmd")
+                items.append((0, f"VIN {s.vehicle.vin}"))
+            if self.paused:
+                items.append((0, "live paused"))
+            elif self._poll_hz:
+                items.append((0, f"live {self._poll_hz:.1f} Hz"))
+            items.append((4, f"cmd {s.session.stats.last_latency * 1000:.0f} ms"))
         if self._status_extra:
-            parts.append(self._status_extra)
-        st.update("  │  ".join(p for p in parts if p))
+            items.append((0, self._status_extra))
+        sep = " │ "
+        items = [it for it in items if it[1]]
+        while len(sep.join(t for _, t in items)) > width:
+            rank = max(r for r, _ in items)
+            if rank == 0:
+                break
+            items.remove(next(it for it in items if it[0] == rank))
+        return sep.join(t for _, t in items)
 
     # -- connection ----------------------------------------------------------
     @work(exclusive=True, exit_on_error=False, group="connect")
@@ -445,15 +532,17 @@ class ScannerApp(App[None]):
         n = {k: sum(1 for d in self.dtcs if d.status == k) for k in order}
         when = time.strftime("%H:%M:%S")
         if not self.dtcs:
-            msg = f"[green]No trouble codes[/green] (read {when})"
+            parts = ["[green]No trouble codes[/green]", f"read {when}"]
         else:
-            msg = (
-                f"[red]{n['stored']} stored[/red] · [yellow]{n['pending']} pending[/yellow] · "
-                f"[magenta]{n['permanent']} permanent[/magenta]  (read {when}) — "
-                "snapshot saved to session log"
-            )
-        hint = "  [dim]c = clear codes[/dim]" if self.scanner.can_clear else ""
-        self.query_one("#dtc-summary", Static).update(msg + hint)
+            parts = [
+                f"[red]{n['stored']} stored[/red]",
+                f"[yellow]{n['pending']} pending[/yellow]",
+                f"[magenta]{n['permanent']} permanent[/magenta]",
+                f"read {when}, saved to session log",
+            ]
+        if self.scanner.can_clear:
+            parts.append("[dim]c = clear[/dim]")
+        self.query_one("#dtc-summary", Static).update(" · ".join(parts))
 
     def action_clear_dtcs(self) -> None:
         if not self.connected:
@@ -498,9 +587,8 @@ class ScannerApp(App[None]):
     def _render_chassis(self) -> None:
         ch = self.scanner.chassis
         lines = [f"[b]Chassis:[/b] {ch.summary()}"]
-        for n in ch.notes:
-            if n.level == "warning":
-                lines.append(f"[b red]⚠ {n.text}[/b red]")
+        for w in ch.banner_warnings():
+            lines.append(f"[b red]⚠ {w}[/b red]")
         self.query_one("#bmw-chassis", Static).update("\n".join(lines))
         if ch.pre_2007:
             self.notify(
@@ -558,8 +646,9 @@ class ScannerApp(App[None]):
                 continue
             mt.add_row(
                 f"{p.addr:02X}",
-                Text(p.name, style="" if p.verified else "yellow"),
-                p.response,
+                "" if p.verified else UNVERIFIED_MARK,
+                short_module_name(p.name),
+                p.short,
                 "",
                 "",
                 "",
@@ -598,22 +687,24 @@ class ScannerApp(App[None]):
                 mt.update_cell(key, "dialect", m.dialect)
                 mt.update_cell(key, "dtcs", "—" if m.error else str(len(m.dtcs)))
                 mt.update_cell(key, "error", Text(m.error or "", style="red"))
+            mark = "" if m.verified else UNVERIFIED_MARK
+            module = f"{m.addr:02X} {module_abbrev(m.name)}"
             if m.error:
-                bt.add_row(f"{m.addr:02X}", m.dialect, "—", Text(m.error, style="red"), "", "")
+                bt.add_row(
+                    mark, module, "—", Text("error", style="red"), Text(m.error, style="red")
+                )
                 continue
             if not m.dtcs:
-                bt.add_row(
-                    f"{m.addr:02X}", m.dialect, "—", Text("no faults", style="green"), "", ""
-                )
+                bt.add_row(mark, module, "—", Text("no faults", style="green"), "")
             for d in m.dtcs:
                 total += 1
+                user = self.scanner.dtc_texts.lookup(m.addr, d.code_hex)
                 bt.add_row(
-                    f"{m.addr:02X}",
-                    m.dialect,
+                    mark,
+                    module,
                     Text(d.code_hex, style="bold"),
-                    d.status_text,
-                    d.raw.hex(" ").upper(),
-                    Text("UNVERIFIED", style="yellow"),
+                    uds_status_short(d.status, m.dialect),
+                    Text(user) if user else Text(d.raw.hex(" ").upper(), style="dim"),
                 )
         self._bmw_progress(
             f"{total} trouble code(s) in {len(mods)} module(s) — saved to session log"
@@ -743,7 +834,12 @@ def format_record(rec: dict) -> list[str]:
             for d in m["dtcs"]:
                 out.append(
                     f"      {d['code']}  status {d['status']} ({d['status_text']})  "
-                    f"raw {d['raw']}  — text UNVERIFIED"
+                    f"raw {d['raw']}  — "
+                    + (
+                        f"text (your file): {d['user_text']}"
+                        if d.get("user_text")
+                        else "text UNVERIFIED"
+                    )
                 )
         return out
     if t == "freeze_frame":
@@ -759,8 +855,10 @@ def format_record(rec: dict) -> list[str]:
     return out
 
 
-def stub_text() -> str:
+def stub_text(short: bool = False) -> str:
     from carly_scanner.profiles.bmw.stubs import NOT_IMPLEMENTED, STUBS
 
+    if short:
+        return f"Write functions ({len(STUBS)}): [red]not implemented[/red]"
     lines = [f"✖ {label}" for label in STUBS.values()]
     return "\n".join(lines) + f"\n[red]All: {NOT_IMPLEMENTED}[/red]"

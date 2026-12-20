@@ -194,7 +194,7 @@ python -m carly_scanner [tui|dump|scan-ble|bench] [transport] [options]
 | `c` | Clear trouble codes (confirmation; blocked against a real car without `--allow-clear-dtc`) |
 | `p` | Pause/start live data |
 | `s` / `S` / `m` | BMW quick scan / full scan / read fault memory |
-| `F2` | Raw console: normal → large → hidden |
+| `F2` | Raw console: normal → large → hidden (fully off) → normal |
 | `F3` | Show/hide live polling in the raw console |
 | `ctrl+l` / `ctrl+r` | Clear console / reconnect |
 | `q` | Quit |
@@ -220,6 +220,27 @@ See [Supported BMWs](#supported-bmws) for which cars this applies to.
   is most likely the reason (generic OBD still works).
 - Service/CBS reset, coding, coding backup and adaptation reset exist only as stubs and are
   **not implemented** (they require writes).
+
+### Your own fault code texts (optional)
+
+The program ships no BMW fault texts. If you have confirmed texts for your car (e.g. from ISTA
+or the Carly app), put them in `~/.config/carly_scanner/bmw_dtc_texts.json`
+(`$XDG_CONFIG_HOME` is respected). Texts can be global or per module address; a
+module-specific text wins. Codes without a text are still shown as hex + raw bytes. An empty
+template ships as `carly_scanner/data/bmw_dtc_texts.json`.
+
+```json
+{
+  "global":  { "2A8F": "text for this code in any module" },
+  "modules": {
+    "12": { "2ED8": "text for code 2ED8 in module 0x12 only" },
+    "60": { "930000": "text for code 930000 in module 0x60 only" }
+  }
+}
+```
+
+The texts above are placeholders — only add texts you have confirmed yourself. A broken file is
+ignored with a warning in the raw console.
 
 Confirm a module name by comparing with a known-good tool, then move it from the table's
 `candidates` to its `verified` dict in `carly_scanner/profiles/bmw/modules.py` (one table

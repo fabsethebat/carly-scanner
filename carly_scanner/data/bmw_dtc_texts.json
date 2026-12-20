@@ -1,0 +1,5 @@
+{
+  "_comment": "Empty template. Copy to ~/.config/carly_scanner/bmw_dtc_texts.json and add texts you have confirmed for your car. Codes/addresses are hex. Module-specific texts win over global ones.",
+  "global": {},
+  "modules": {}
+}

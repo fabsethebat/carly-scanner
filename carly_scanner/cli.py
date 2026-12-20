@@ -250,7 +250,12 @@ async def _dump_bmw(scanner: Scanner, *, full: bool = False) -> None:
         for d in m.dtcs:
             print(
                 f"      {d.code_hex}  status {d.status:02X} ({d.status_text})  "
-                f"raw {d.raw.hex(' ').upper()}  — text UNVERIFIED"
+                f"raw {d.raw.hex(' ').upper()}  — "
+                + (
+                    f"text (your file): {t}"
+                    if (t := scanner.dtc_texts.lookup(m.addr, d.code_hex))
+                    else "text UNVERIFIED"
+                )
             )
         for r in m.raw:
             print(f"      raw: {r}")
