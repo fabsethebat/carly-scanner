@@ -5,8 +5,8 @@
 **Status:** Phases 1 + 2 built, 3 debugging rounds completed. **155 tests pass**,
 ruff + mypy clean. Nothing has been run against a real adapter (as agreed).
 
-**Start:** `cd ~/Work/carly && .venv/bin/python -m carly_scanner` (mock) — see the README for
-`--ble`. Recommended first test in the car, in this order:
+**Start:** from the repository checkout (`cd carly-scanner`, see the README's Installation
+section): `.venv/bin/python -m carly_scanner` (mock) — see the README for `--ble`. Recommended first test in the car, in this order:
 1. `.venv/bin/python -m carly_scanner scan-ble` — does it find the adapter?
 2. `.venv/bin/python -m carly_scanner dump --ble` — headless; shows VIN, PIDs, DTCs.
 3. `.venv/bin/python -m carly_scanner dump --ble --bmw` — tests the D-CAN addressing.
@@ -14,7 +14,7 @@ ruff + mypy clean. Nothing has been run against a real adapter (as agreed).
 If something fails: the session log (`~/.local/share/carly_scanner/sessions/`) + the raw console
 contain every byte sent/received.
 
-**⚠ `carly_elm.py` did not exist** (nor did `~/Work/carly`). The BLE transport was written
+**⚠ `carly_elm.py` did not exist** (nor did the original build folder `~/Work/carly`; the project now lives in the repo checkout). The BLE transport was written
 from scratch based on your parameters and has only been tested against a fake Bleak client.
 
 ### Stubs (NOT IMPLEMENTED — requires testing + backup) — 4
@@ -37,9 +37,6 @@ Service/CBS reset · coding (write) · coding backup · adaptation reset (`profi
 3. If `ATCEA` doesn't work: the alternative is raw CAN (`ATCAF0`) with our own ISO-TP — requires
    extending the safety guard with a service check on raw frames (deliberately blocked for now).
 4. After that, possibly UDS 0x22 DIDs (reading) — only with DIDs that can be verified.
-
-### Push notifications
-Topic: `fp-carly-build-9f3k2x` (unchanged, so your subscription works).
 
 ---
 ## TODO (autonomous overnight run)
