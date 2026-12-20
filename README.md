@@ -191,6 +191,11 @@ Everything sent to the adapter goes through `core/safety.py`, which is a **white
 - Everything else is rejected — including UDS 0x2E/0x27/0x31/0x11/0x14/0x28/0x2F/0x3B/0x34-37/0x85,
   OBD 08, and adapter firmware commands (AT@BL, ATBLUS, AT HEALTH, ATPP, ATBRD, ATCAF0, ST/VT extensions).
 - Control characters and multiple commands in one string are rejected (no CR/LF injection).
+- Addressing-aware check in `Session.command()`: with an 11-bit header in the 0x6xx range (BMW
+  tester 0x6F1) and no `ATCEA`, the ELM puts the ISO-TP PCI byte first and a module would read
+  `payload[1]` as the service (e.g. `02 11 01` looks like OBD mode 02 but would arrive as
+  ECUReset). Such payloads are blocked; so are payloads after an unanswered `ATSH` (header
+  unknown). The adapter-state cache follows every AT command, and `ATZ`/`ATWS`/`ATD` reset it.
 - OBD 04 (clear) only against the mock, or against a real car with `--allow-clear-dtc` + confirmation.
   A snapshot of the codes is written to the session log before clearing.
 - After a timeout, an empty CR is **never** sent (the ELM327 would repeat the previous command).

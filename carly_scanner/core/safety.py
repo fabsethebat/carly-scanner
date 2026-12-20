@@ -9,6 +9,12 @@ the single choke point that enforces the project's hard rules:
 * no adapter-firmware commands (AT@BL, ATBLUS, AT HEALTH, ATPP..., ATBRD ...)
 * OBD mode 04 (clear DTCs) only against the mock, or against real hardware
   when the user explicitly started the program with ``--allow-clear-dtc``.
+
+:func:`check_command` is stateless — it assumes ``payload[0]`` is the service.
+Whether that holds depends on the adapter's addressing mode, so
+:class:`carly_scanner.core.session.Session` adds a second, stateful check: no
+diagnostic payload while the header is 0x6xx (or unknown) and no CAN extended
+address (``ATCEA``) is set, because the ECU would read the bytes shifted by one.
 """
 
 from __future__ import annotations
