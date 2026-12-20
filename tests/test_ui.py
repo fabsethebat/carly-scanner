@@ -6,7 +6,6 @@ from carly_scanner.core.transport.mock_elm import MockElm
 from carly_scanner.scanner import Scanner
 from carly_scanner.ui.app import ScannerApp
 from carly_scanner.ui.screens import ConfirmClearScreen, MessageScreen
-from tests.conftest import RealLikeMock
 
 
 async def _wait(cond, timeout=5.0):
@@ -34,8 +33,8 @@ async def test_tui_mock_flow(tmp_path):
         assert app.paused
 
 
-async def test_tui_real_clear_blocked(tmp_path):
-    m = RealLikeMock()
+async def test_tui_real_clear_blocked(tmp_path, real_like_mock):
+    m = real_like_mock
     app = ScannerApp(Scanner(m, log_dir=tmp_path))
     async with app.run_test(size=(140, 45)) as pilot:
         assert await _wait(lambda: app.connected)

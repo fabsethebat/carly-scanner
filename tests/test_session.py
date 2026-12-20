@@ -6,7 +6,6 @@ from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import Session
 from carly_scanner.core.transport.base import TransportError
 from carly_scanner.core.transport.mock_elm import MockElm
-from tests.conftest import RealLikeMock
 
 
 async def test_init_sequence(mock):
@@ -35,8 +34,8 @@ async def test_header_cached(session, mock):
     assert [c for c in mock.sent if c.startswith("ATSH")] == ["ATSH7DF", "ATSH7E0"]
 
 
-async def test_blocked_never_reaches_transport():
-    m = RealLikeMock()
+async def test_blocked_never_reaches_transport(real_like_mock):
+    m = real_like_mock
     s = Session(m)
     await s.connect()
     m.sent.clear()
