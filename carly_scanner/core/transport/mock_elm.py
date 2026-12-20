@@ -368,11 +368,11 @@ class MockElm(Transport):
         self._queue: asyncio.Queue[str] = asyncio.Queue()
 
     async def open(self) -> None:
-        self._closed = False
+        self._mark_open()
         self._task = asyncio.create_task(self._worker())
 
     async def close(self) -> None:
-        self._closed = True
+        self._mark_closed()
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):

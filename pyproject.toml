@@ -3,8 +3,25 @@ name = "carly-scanner"
 version = "0.1.0"
 description = "Read-only OBD2 + BMW D-CAN diagnostic tool for ELM327-compatible adapters (Carly Universal BLE, serial, TCP)"
 readme = "README.md"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
+authors = [{ name = "Fabian Petersen" }]
+keywords = ["obd2", "obd-ii", "elm327", "bmw", "d-can", "diagnostics", "carly", "ble"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Environment :: Console",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Scientific/Engineering",
+    "Topic :: System :: Hardware",
+    "Typing :: Typed",
+]
 dependencies = [
     "textual>=0.80",
     "bleak>=0.22",
@@ -14,17 +31,24 @@ dependencies = [
 serial = ["pyserial>=3.5"]
 dev = ["pytest>=8", "pytest-asyncio>=0.23", "ruff", "mypy"]
 
+[project.urls]
+Homepage = "https://github.com/fabsethebat/carly-scanner"
+Repository = "https://github.com/fabsethebat/carly-scanner"
+Issues = "https://github.com/fabsethebat/carly-scanner/issues"
+Changelog = "https://github.com/fabsethebat/carly-scanner/blob/main/CHANGELOG.md"
+
 [project.scripts]
 carly-scanner = "carly_scanner.cli:main"
 
 [build-system]
-requires = ["setuptools>=68"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
 include = ["carly_scanner*"]
 
 [tool.setuptools.package-data]
+carly_scanner = ["py.typed"]
 "carly_scanner.data" = ["*.json"]
 
 [tool.pytest.ini_options]

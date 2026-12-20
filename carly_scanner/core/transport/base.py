@@ -53,9 +53,18 @@ class Transport(ABC):
         return self.name
 
     def _mark_closed(self) -> None:
-        """Subclasses call this when the link drops; wakes any waiting reader."""
+        """Subclasses call this on close and when the link drops; wakes any
+        waiting reader so it fails at once instead of waiting out its timeout."""
         self._closed = True
         self._data_event.set()
+
+    def _mark_open(self) -> None:
+        """Subclasses call this when (re)opened: bytes left over from a previous
+        connection (e.g. half of a multi-frame answer) must not be read as the
+        answer to the first command of the new one."""
+        self._buf.clear()
+        self._data_event.clear()
+        self._closed = False
 
     def discard_input(self) -> bytes:
         """Drop anything buffered (stale bytes from a previous timeout)."""
@@ -63,6 +72,22 @@ class Transport(ABC):
         self._buf.clear()
         self._data_event.clear()
         return stale
+
+    async def drain(self, quiet: float = 0.1, max_wait: float = 0.5) -> bytes:
+        """Discard input until the link has been quiet for ``quiet`` seconds
+        (at most ``max_wait``). Used right after opening: an adapter may still
+        be printing the answer to a command from the previous connection."""
+        loop = asyncio.get_running_loop()
+        end = loop.time() + max_wait
+        dropped = bytearray(self.discard_input())
+        while not self._closed and loop.time() < end:
+            try:
+                async with asyncio.timeout(min(quiet, max(0.0, end - loop.time()))):
+                    await self._data_event.wait()
+            except TimeoutError:
+                break  # quiet
+            dropped += self.discard_input()
+        return bytes(dropped)
 
     async def write(self, data: bytes) -> None:
         if self._closed:
@@ -88,7 +113,11 @@ class Transport(ABC):
             if remaining <= 0:
                 partial = bytes(self._buf)
                 raise TransportError(f"{self.name}: timeout waiting for '>' (got {partial!r})")
+            # asyncio.timeout, not wait_for: on Python 3.11 wait_for can swallow a
+            # cancellation that arrives as the wait completes, leaving a
+            # "cancelled" caller reading on (and holding the session lock).
             try:
-                await asyncio.wait_for(self._data_event.wait(), remaining)
+                async with asyncio.timeout(remaining):
+                    await self._data_event.wait()
             except TimeoutError:
                 continue

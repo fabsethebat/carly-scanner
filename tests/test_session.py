@@ -118,3 +118,39 @@ async def test_29bit_functional_header():
     await s.obd_addressing()
     assert "ATSHDB33F1" in m.sent
     await s.close()
+
+
+async def test_close_wakes_blocked_reader():
+    """Closing must wake a reader at once (reconnect race on Python 3.11)."""
+    m = SilentMock("0105")
+    s = Session(m, timeout=5.0)
+    await s.connect()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.05, lambda: asyncio.ensure_future(m.close()))
+    t0 = loop.time()
+    with pytest.raises(TransportError, match="closed"):
+        await s.command("0105")
+    assert loop.time() - t0 < 1.0
+
+
+async def test_reopen_drops_stale_bytes_from_old_connection():
+    m = MockElm()
+    s = Session(m)
+    await s.connect()
+    await s.close()
+    m._feed(b"7E8100E410F3A4236F6\r")  # half a multi-frame answer, no prompt
+    await s.connect()
+    r = await s.request(b"\x01\x0d")
+    assert r.messages and r.messages[0].data[:2] == b"\x41\x0d"
+    assert not [e for e in s.raw.entries if e.kind == "error"]
+    await s.close()
+
+
+async def test_drain_discards_late_answer_after_open():
+    m = MockElm()
+    await m.open()
+    loop = asyncio.get_running_loop()
+    loop.call_later(0.02, m._feed, b"7E821053D04\r\r>")  # old answer arriving late
+    dropped = await m.drain(quiet=0.1, max_wait=0.5)
+    assert b"7E8" in dropped and m.discard_input() == b""
+    await m.close()

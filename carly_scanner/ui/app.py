@@ -390,17 +390,29 @@ class ScannerApp(App[None]):
     def on_connected(self) -> None:
         """Hook for subclasses / phase-2 features."""
 
+    ADAPTER_WORKER_GROUPS = ("poll", "diag", "bmw", "connect")
+
     def action_reconnect(self) -> None:
         self.connected = False
-        for group in ("poll", "diag", "bmw", "connect"):
-            self.workers.cancel_group(self, group)
+        # Cancel everything that talks to the adapter and *wait* for it to
+        # finish before closing: a worker still inside a command would
+        # otherwise keep the session lock and read the old link's bytes.
+        stopping = [
+            w for w in self.workers if w.group in self.ADAPTER_WORKER_GROUPS and not w.is_finished
+        ]
+        for w in stopping:
+            w.cancel()
 
         async def _go() -> None:
+            for w in stopping:
+                with contextlib.suppress(Exception, asyncio.CancelledError):
+                    async with asyncio.timeout(5.0):
+                        await w.wait()
             with contextlib.suppress(Exception):
                 await self.scanner.session.close()
             self.connect_worker()
 
-        self.run_worker(_go(), group="reconnect")
+        self.run_worker(_go(), group="reconnect", exclusive=True)
 
     async def _build_gauges(self) -> None:
         grid = self.query_one("#gauges", Grid)

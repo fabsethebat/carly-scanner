@@ -298,6 +298,9 @@ class Session:
         self.raw.add("info", f"opening {self.transport.name}")
         await self.transport.open()
         self.raw.add("info", f"connected: {self.transport.describe()}")
+        stale = await self.transport.drain()
+        if stale.strip(b"\r\n> "):
+            self.raw.add("info", f"discarded stale input after connect: {stale!r}")
         await self.initialize()
         return self.info
 

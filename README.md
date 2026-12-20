@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-194%20passing-brightgreen)
+[![CI](https://github.com/fabsethebat/carly-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/fabsethebat/carly-scanner/actions/workflows/ci.yml)
 ![Mode](https://img.shields.io/badge/mode-read--only-orange)
 
 A **read-only** OBD-II + BMW D-CAN diagnostic tool with a terminal UI, for
@@ -15,12 +15,28 @@ simulated BMW E87) is the default, and the whole test suite runs against it.
 > **Not affiliated with Carly or BMW.** "Carly" refers only to the third-party
 > adapter hardware this tool can talk to. No proprietary BMW data files or GPL code are included.
 
+![BMW tab: module summary and fault memory (mock, 140×45)](docs/screenshots/after/140x45-4-bmw.svg)
+
+<details>
+<summary>More screenshots (live data, small terminals)</summary>
+
+| Live data (140×45) | BMW tab at 80×24 |
+|---|---|
+| ![Live tab](docs/screenshots/after/140x45-1-live.svg) | ![BMW tab, 80x24](docs/screenshots/after/80x24-4-bmw.svg) |
+| **Trouble codes (100×30)** | **Live data at 100×30** |
+| ![Trouble codes](docs/screenshots/after/100x30-2-dtc.svg) | ![Live tab, 100x30](docs/screenshots/after/100x30-1-live.svg) |
+
+All screenshots are taken against the built-in mock (`python docs/screenshots/capture.py`);
+before/after sets for the layout work are in [`docs/screenshots/`](docs/screenshots/).
+</details>
+
 ---
 
 ## Contents
 
 - [Features](#features)
 - [Requirements](#requirements)
+- [Tested on](#tested-on)
 - [Installation](#installation)
 - [Supported BMWs](#supported-bmws)
 - [Quick start](#quick-start)
@@ -73,6 +89,17 @@ simulated BMW E87) is the default, and the whole test suite runs against it.
 - Python **3.11+**
 - Linux with BlueZ for BLE (`bluetoothctl`); serial/TCP/mock work anywhere Python does
 - Optional: `pyserial` for serial adapters (installed by the `serial` extra)
+
+## Tested on
+
+| Platform | Status |
+|---|---|
+| **Linux + BlueZ** | Target platform — BLE, serial, TCP and mock |
+| Windows | Untested with an adapter (the mock-based test suite passes) |
+| macOS | Untested |
+
+CI runs the test suite, ruff and mypy on Python 3.11, 3.12 and 3.13 (ubuntu-latest). What has
+been verified against a real car is listed per release in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Installation
 
@@ -325,7 +352,8 @@ Layering: `profiles/bmw` (job level) → `core/uds.py` / `core/obd2.py` (service
 ```
 
 All tests run against the mock adapter and a fake Bleak GATT client — no hardware needed.
-See [`PROGRESS.md`](PROGRESS.md) for the full build and debugging log.
+See [`CHANGELOG.md`](CHANGELOG.md) for releases and [`docs/NOTES.md`](docs/NOTES.md) for
+design notes and the debugging history.
 
 ## Project status & roadmap
 

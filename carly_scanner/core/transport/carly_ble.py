@@ -101,7 +101,7 @@ class CarlyBleTransport(Transport):
             raise TransportError(f"enable notifications on 0xFFE1 failed: {e}") from e
         self._client = client
         self._char = char
-        self._closed = False
+        self._mark_open()
 
     def _on_notify(self, _sender: object, data: bytearray) -> None:
         self._feed(bytes(data))
