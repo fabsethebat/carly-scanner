@@ -5,7 +5,13 @@ Every byte to the adapter goes through :meth:`Session.command`, which
 * serialises access (one outstanding command; ELM327 is half-duplex),
 * runs the safety guard (:mod:`carly_scanner.core.safety`),
 * records TX/RX in the raw log so the UI console shows exactly what happened,
-* avoids redundant ``ATSH`` / ``ATCEA`` round trips by caching adapter state.
+* avoids redundant ``ATSH`` / ``ATCEA`` round trips by caching adapter state,
+* refuses diagnostic payloads whose bytes the bus would mis-frame (see
+  :meth:`Session._check_addressing`).
+
+The adapter-state cache is updated from every AT command that passes through
+:meth:`Session.command` (not only from the ``set_*`` helpers), so it cannot
+drift from what the adapter was actually told.
 """
 
 from __future__ import annotations
@@ -19,7 +25,7 @@ from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field
 
 from carly_scanner.core.isotp import ParseResult, parse_response
-from carly_scanner.core.safety import BlockedCommand, check_command
+from carly_scanner.core.safety import BlockedCommand, check_command, normalize
 from carly_scanner.core.transport.base import Transport, TransportError
 
 PROTOCOLS = {
@@ -45,7 +51,7 @@ quiet_raw: contextvars.ContextVar[bool] = contextvars.ContextVar("quiet_raw", de
 @dataclass
 class RawEntry:
     ts: float
-    kind: str  # "tx", "rx", "info", "error", "blocked"
+    kind: str  # "tx", "rx", "info", "warning", "error", "blocked"
     text: str
     quiet: bool = False
 
@@ -58,7 +64,7 @@ class RawLog:
         self.observers: list[Callable[[RawEntry], None]] = []
 
     def add(self, kind: str, text: str) -> None:
-        quiet = quiet_raw.get() and kind not in ("error", "blocked")
+        quiet = quiet_raw.get() and kind not in ("warning", "error", "blocked")
         e = RawEntry(time.time(), kind, text, quiet)
         self.entries.append(e)
         for cb in list(self.observers):
@@ -88,6 +94,11 @@ class SessionError(Exception):
     pass
 
 
+#: AT commands that put the adapter back to its defaults (header, CAN extended
+#: address, receive filter, flow control, timeout).
+_RESET_COMMANDS = frozenset({"Z", "WS", "D"})
+
+
 class Session:
     def __init__(
         self,
@@ -107,7 +118,9 @@ class Session:
         self.stats = Stats()
         self._lock = asyncio.Lock()
         self._owner: asyncio.Task[object] | None = None
-        # cached adapter state (None = unknown → always send)
+        # Cached adapter state. None = unknown (always re-send; for the header and
+        # the extended address, unknown is also treated as unsafe by
+        # _check_addressing). "" = the ELM default (no ATSH / ATCEA off ...).
         self._header: str | None = None
         self._cea: str | None = None
         self._cra: str | None = None
@@ -131,7 +144,93 @@ class Session:
             self.raw.add("blocked", f"{cmd}  ← BLOCKED: {e}")
             raise
         async with self.transaction():
-            return await self._command_locked(cmd, timeout)
+            # Checked under the lock: the addressing it depends on cannot change
+            # between this check and the write.
+            try:
+                self._check_addressing(cmd)
+            except BlockedCommand as e:
+                self.raw.add("blocked", f"{cmd}  ← BLOCKED: {e}")
+                raise
+            c = normalize(cmd)
+            at_body = c[2:] if c.startswith("AT") else None
+            try:
+                text = await self._command_locked(cmd, timeout)
+            except BaseException:
+                if at_body is not None:
+                    # Unknown whether the adapter applied it.
+                    self._track_adapter_state(at_body, ok=False)
+                raise
+            if at_body is not None:
+                self._track_adapter_state(at_body, ok=self._at_ok(at_body, text))
+            return text
+
+    # -- addressing-aware guard --------------------------------------------
+    def _check_addressing(self, cmd: str) -> None:
+        """Refuse diagnostic payloads the ECUs would read with shifted bytes.
+
+        :func:`check_command` is stateless: it judges ``payload[0]`` as the
+        service. With an 11-bit header in the 0x6xx range (BMW D-CAN, tester
+        0x6F1) and *no* ``ATCEA``, the ELM puts the ISO-TP PCI byte first, so a
+        module expecting extended addressing reads the PCI as its address and
+        ``payload[0]`` as the PCI — the byte that really gets executed as the
+        service is ``payload[1]``. ``"02 11 01"`` would pass the whitelist as
+        OBD mode 02 but reach a module as ECUReset. So: header 6xx (or unknown)
+        requires a known, non-empty extended address.
+        """
+        c = normalize(cmd)
+        if c.startswith("AT"):
+            return
+        header = self._header
+        header_risky = header is None or (len(header) == 3 and header.startswith("6"))
+        if header_risky and not self._cea:
+            hdr = "unknown" if header is None else header
+            cea = "unknown" if self._cea is None else "off"
+            raise BlockedCommand(
+                f"diagnostic payload with header {hdr} and CAN extended address {cea}: "
+                "the module would read the bytes shifted by one (PCI as address, "
+                "payload[1] as service) — set ATCEA first"
+            )
+
+    @staticmethod
+    def _at_ok(body: str, text: str) -> bool:
+        if body in ("Z", "WS"):
+            # Answered with a version banner; clones vary, so accept any banner
+            # that is not the ELM's "?" (unknown command) reply.
+            return "?" not in text
+        return "OK" in text.upper()
+
+    def _track_adapter_state(self, body: str, *, ok: bool) -> None:
+        """Mirror an AT command into the adapter-state cache.
+
+        ``ok=False`` (error answer or no answer at all) marks the affected state
+        as unknown, so the next ``set_*`` call re-sends it and the addressing
+        guard treats it as unsafe.
+        """
+        if body in _RESET_COMMANDS:
+            if ok:
+                self._header = ""
+                self._cea = ""
+                self._cra = ""
+                self._fc = "0"
+            else:
+                self._header = self._cea = self._cra = self._fc = None
+            self._fc_header = None
+            self._fc_data = None
+            self._st = None
+        elif body.startswith("SH"):
+            self._header = body[2:] if ok else None
+        elif body.startswith("CEA"):
+            self._cea = body[3:] if ok else None
+        elif body.startswith("CRA"):
+            self._cra = body[3:] if ok else None
+        elif body.startswith("FCSH"):
+            self._fc_header = body[4:] if ok else None
+        elif body.startswith("FCSD"):
+            self._fc_data = body[4:] if ok else None
+        elif body.startswith("FCSM"):
+            self._fc = body[4:] if ok else None
+        elif len(body) == 4 and body.startswith("ST"):
+            self._st = body[2:] if ok else None
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[None]:
@@ -199,6 +298,9 @@ class Session:
         self.raw.add("info", f"opening {self.transport.name}")
         await self.transport.open()
         self.raw.add("info", f"connected: {self.transport.describe()}")
+        stale = await self.transport.drain()
+        if stale.strip(b"\r\n> "):
+            self.raw.add("info", f"discarded stale input after connect: {stale!r}")
         await self.initialize()
         return self.info
 
@@ -223,14 +325,8 @@ class Session:
         pref = self.protocol_pref.lower()
         sp = "ATSP0" if pref in ("auto", "0") else f"ATSP{pref.upper()}"
         await self.at(sp)
-        # ATZ reset everything; these are the ELM defaults now.
-        self._header = None
-        self._cea = ""
-        self._cra = ""
-        self._fc = "0"
-        self._fc_header = None
-        self._fc_data = None
-        self._st = None
+        # ATZ / ATWS reset the adapter-state cache to the ELM defaults (see
+        # _track_adapter_state).
         await self.detect_protocol()
         self.info.connected = True
 
@@ -268,20 +364,17 @@ class Session:
         h = header.upper()
         if self._header != h:
             await self.at(f"ATSH{h}")
-            self._header = h
 
     async def set_ext_address(self, addr: int | None) -> None:
         """BMW D-CAN uses ISO 15765 extended addressing (ATCEA hh)."""
         want = "" if addr is None else f"{addr:02X}"
         if self._cea != want:
             await self.at(f"ATCEA{want}")
-            self._cea = want
 
     async def set_receive_filter(self, can_id: str | None) -> None:
         want = (can_id or "").upper()
         if self._cra != want:
             await self.at(f"ATCRA{want}")
-            self._cra = want
 
     async def set_flow_control(self, header: str | None, data: str | None = None) -> None:
         """Custom ISO-TP flow control frames (needed with extended addressing).
@@ -293,24 +386,21 @@ class Session:
         if header is None:
             if self._fc != "0":
                 await self.at("ATFCSM0")
-                self._fc = "0"
             return
+        header = header.upper()
+        data = (data or "").upper()
         if self._fc_header != header:
             await self.at(f"ATFCSH{header}")
-            self._fc_header = header
         if self._fc_data != data:
             await self.at(f"ATFCSD{data}")
-            self._fc_data = data
         if self._fc != "1":
             await self.at("ATFCSM1")
-            self._fc = "1"
 
     async def set_timeout_ms(self, ms: int) -> None:
         """ATST: adapter's wait for a response, in 4 ms units (max ~1 s)."""
         v = f"{max(1, min(255, ms // 4)):02X}"
         if self._st != v:
             await self.at(f"ATST{v}")
-            self._st = v
 
     async def obd_addressing(self) -> None:
         """Back to standard functional OBD addressing (0x7DF, all responders)."""

@@ -29,7 +29,7 @@ class TcpElmTransport(Transport):
             )
         except (OSError, TimeoutError) as e:
             raise TransportError(f"TCP connect {self.host}:{self.port} failed: {e}") from e
-        self._closed = False
+        self._mark_open()
         self._task = asyncio.create_task(self._pump())
 
     async def _pump(self) -> None:
@@ -48,7 +48,7 @@ class TcpElmTransport(Transport):
         await self._writer.drain()
 
     async def close(self) -> None:
-        self._closed = True
+        self._mark_closed()
         if self._task:
             self._task.cancel()
             with contextlib.suppress(asyncio.CancelledError):
@@ -82,7 +82,7 @@ class SerialElmTransport(Transport):
         except Exception as e:
             raise TransportError(f"open {self.port} failed: {e}") from e
         self._loop = asyncio.get_running_loop()
-        self._closed = False
+        self._mark_open()
         self._thread = threading.Thread(target=self._reader, daemon=True)
         self._thread.start()
 
@@ -103,7 +103,7 @@ class SerialElmTransport(Transport):
         await asyncio.to_thread(self._ser.write, data)
 
     async def close(self) -> None:
-        self._closed = True
+        self._mark_closed()
         if self._thread:
             await asyncio.to_thread(self._thread.join, 1.0)
         if self._ser is not None:

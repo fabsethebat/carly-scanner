@@ -12,6 +12,14 @@ class RealLikeMock(MockElm):
 
 
 @pytest.fixture
+def real_like_mock() -> RealLikeMock:
+    """A fresh :class:`RealLikeMock`. Use this fixture instead of importing the
+    class: ``tests`` is not a package, so ``from tests.conftest import ...``
+    only works under ``python -m pytest``, not plain ``pytest``."""
+    return RealLikeMock()
+
+
+@pytest.fixture
 def mock() -> MockElm:
     return MockElm()
 

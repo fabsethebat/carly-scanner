@@ -6,7 +6,6 @@ from carly_scanner.core.logstore import list_sessions, read_session
 from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.transport.mock_elm import MockElm
 from carly_scanner.scanner import Scanner
-from tests.conftest import RealLikeMock
 
 
 async def test_full_flow_and_logs(tmp_path):
@@ -48,8 +47,8 @@ async def test_clear_on_mock(tmp_path):
     await sc.close()
 
 
-async def test_clear_refused_on_real_without_flag(tmp_path):
-    m = RealLikeMock()
+async def test_clear_refused_on_real_without_flag(tmp_path, real_like_mock):
+    m = real_like_mock
     sc = Scanner(m, log_dir=tmp_path)
     await sc.connect()
     assert not sc.can_clear

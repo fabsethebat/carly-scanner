@@ -6,6 +6,7 @@ python -m carly_scanner --ble AA:BB:..     # TUI, specific BLE address
 python -m carly_scanner --serial /dev/rfcomm0
 python -m carly_scanner --tcp 192.168.0.10:35000
 python -m carly_scanner dump [--ble ...]   # headless report, no TUI
+python -m carly_scanner dump --bmw --chassis f   # + BMW modules, F-series labels
 python -m carly_scanner scan-ble           # list nearby BLE adapters
 python -m carly_scanner bench              # speed benchmark (mock only)
 """
@@ -38,9 +39,12 @@ def build_transport(args: argparse.Namespace) -> Transport:
 
         host, _, port = args.tcp.partition(":")
         return TcpElmTransport(host, int(port or 35000))
-    from carly_scanner.core.transport.mock_elm import MockElm
+    from carly_scanner.core.transport.mock_elm import MockElm, MockVehicle
 
-    return MockElm(latency=args.mock_latency, tail_wait=args.mock_tail)
+    car = args.mock_car or ("f" if args.chassis == "f" else "e")
+    return MockElm(
+        latency=args.mock_latency, tail_wait=args.mock_tail, vehicle=MockVehicle.preset(car)
+    )
 
 
 def _protocol(v: str) -> str:
@@ -103,6 +107,25 @@ def _parser() -> argparse.ArgumentParser:
         help="mock: simulated ELM wait for extra ECUs when no response count given",
     )
     p.add_argument("--bmw", action="store_true", help="dump: also scan BMW D-CAN modules")
+    p.add_argument(
+        "--full-scan",
+        action="store_true",
+        help="dump --bmw: probe every address 0x00-0x7F instead of the quick-scan list",
+    )
+    p.add_argument(
+        "--chassis",
+        default="auto",
+        type=str.lower,
+        choices=["auto", "e", "f", "g"],
+        help="BMW module table: auto (model year from the VIN, else E), e = E-series "
+        "D-CAN 03/2007+, f = F-series, g = G-series (warning only, no table)",
+    )
+    p.add_argument(
+        "--mock-car",
+        choices=["e", "e-pre2007", "f"],
+        default=None,
+        help="mock: simulated car (default: f with --chassis f, else e)",
+    )
     return p
 
 
@@ -124,9 +147,10 @@ def main(argv: list[str] | None = None) -> int:
         allow_clear=args.allow_clear_dtc,
         log_dir=args.log_dir,
         write_logs=not args.no_log,
+        chassis=args.chassis,
     )
     if args.command == "dump":
-        return asyncio.run(_dump(scanner, bmw=args.bmw))
+        return asyncio.run(_dump(scanner, bmw=args.bmw, full=args.full_scan))
 
     from carly_scanner.ui.app import ScannerApp
 
@@ -147,7 +171,7 @@ async def _scan_ble() -> int:
     return 0
 
 
-async def _dump(scanner: Scanner, *, bmw: bool) -> int:
+async def _dump(scanner: Scanner, *, bmw: bool, full: bool = False) -> int:
     from carly_scanner.core.obd2 import PIDS
 
     try:
@@ -159,6 +183,7 @@ async def _dump(scanner: Scanner, *, bmw: bool) -> int:
         print(f"Adapter:  {info.elm_version}  {info.device_desc}")
         print(f"Protocol: {info.protocol_name}   Voltage: {info.voltage}")
         print(f"VIN:      {scanner.vehicle.vin or '-'}")
+        _print_chassis(scanner)
         for ecu, pids in scanner.obd.supported.items():
             print(f"PIDs {ecu:03X}: " + " ".join(f"{p:02X}" for p in sorted(pids)))
         print("\nLive:")
@@ -182,7 +207,7 @@ async def _dump(scanner: Scanner, *, bmw: bool) -> int:
             for v in f.values:
                 print(f"      {v.name:<32} {v.display()}")
         if bmw:
-            await _dump_bmw(scanner)
+            await _dump_bmw(scanner, full=full)
         st = scanner.session.stats
         print(f"\n{st.commands} commands, {st.total_time:.2f} s adapter time")
         if scanner.log:
@@ -192,17 +217,45 @@ async def _dump(scanner: Scanner, *, bmw: bool) -> int:
     return 0
 
 
-async def _dump_bmw(scanner: Scanner) -> None:
-    print("\nBMW D-CAN modules (names/addresses UNVERIFIED):")
-    for p in await scanner.bmw_scan():
+def _print_chassis(scanner: Scanner) -> None:
+    ch = scanner.chassis
+    print(f"Chassis:  {ch.summary()}")
+    for n in ch.notes:
+        if n.level == "warning":
+            print(f"  !! WARNING: {n.text}")
+        else:
+            print(f"  - {n.text}")
+
+
+async def _dump_bmw(scanner: Scanner, *, full: bool = False) -> None:
+    table = scanner.bmw.table
+    print(f"\nBMW D-CAN modules — {table.title} table (names/addresses UNVERIFIED):")
+    for w in scanner.chassis.warnings:
+        print(f"  !! WARNING: {w}")
+    for p in await scanner.bmw_scan(full=full):
+        if full and not p.present:
+            continue  # 128 addresses: list only the ones that answered
         mark = "ANSWER" if p.present else "-"
-        print(f"  0x{p.addr:02X}  {mark:<6} {p.name:<44} {p.response}  {' | '.join(p.raw)}")
-    for m in await scanner.bmw_read_dtcs():
+        print(f"  0x{p.addr:02X}  {mark:<6} {p.name:<56} {p.response}  {' | '.join(p.raw)}")
+    if not full and not table.quick_scan:
+        print("  (no quick-scan list for this chassis — add --full-scan to probe 0x00-0x7F)")
+    mods = await scanner.bmw_read_dtcs()
+    print("\nBMW module summary (address, label, dialect, DTCs, error):")
+    for m in mods:
+        print(f"  {m.summary_line()}")
+    if not mods:
+        print("  no modules answered")
+    for m in mods:
         print(f"\n  0x{m.addr:02X} {m.name}  [{m.dialect}]  {m.error or ''}")
         for d in m.dtcs:
             print(
                 f"      {d.code_hex}  status {d.status:02X} ({d.status_text})  "
-                f"raw {d.raw.hex(' ').upper()}  — text UNVERIFIED"
+                f"raw {d.raw.hex(' ').upper()}  — "
+                + (
+                    f"text (your file): {t}"
+                    if (t := scanner.dtc_texts.lookup(m.addr, d.code_hex))
+                    else "text UNVERIFIED"
+                )
             )
         for r in m.raw:
             print(f"      raw: {r}")

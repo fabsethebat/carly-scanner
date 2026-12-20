@@ -25,7 +25,7 @@ from carly_scanner.core.safety import BlockedCommand
 from carly_scanner.core.session import Session
 from carly_scanner.core.transport.base import TransportError
 from carly_scanner.core.uds import DtcRecord, UdsClient, UdsResponse
-from carly_scanner.profiles.bmw.modules import QUICK_SCAN, module_name
+from carly_scanner.profiles.bmw.modules import E_SERIES, ChassisTable
 
 TESTER = 0xF1
 TESTER_CAN_ID = "6F1"
@@ -40,6 +40,17 @@ class ModuleProbe:
     response: str  # describe() of the probe
     raw: list[str] = field(default_factory=list)
 
+    @property
+    def short(self) -> str:
+        """Compact probe result for narrow tables: OK / NRC 0x11 / error / —."""
+        if self.response == "positive":
+            return "OK"
+        if self.response.startswith("NRC 0x"):
+            return self.response[:8]
+        if self.response.startswith("error"):
+            return "error"
+        return "—"
+
 
 @dataclass
 class ModuleDtcs:
@@ -52,11 +63,22 @@ class ModuleDtcs:
     error: str | None = None
     ident: UdsResponse | None = None
 
+    def summary_line(self) -> str:
+        """One line per module: address, label, dialect, number of DTCs, error."""
+        dtcs = "—" if self.error else f"{len(self.dtcs)} DTC(s)"
+        line = f"0x{self.addr:02X}  {self.name:<56} {self.dialect:<9} {dtcs}"
+        return f"{line}  error: {self.error}" if self.error else line
+
 
 class BmwDcan:
-    def __init__(self, session: Session, *, timeout_ms: int = 200) -> None:
+    def __init__(
+        self, session: Session, *, timeout_ms: int = 200, table: ChassisTable = E_SERIES
+    ) -> None:
         self.s = session
         self.timeout_ms = timeout_ms
+        # Only labels + the quick-scan list come from the table; any address
+        # can be probed and read.
+        self.table = table
 
     def client(self, addr: int, *, flow_control: bool = True) -> UdsClient:
         """``flow_control=False`` skips the FC setup for requests whose answer is a
@@ -78,7 +100,7 @@ class BmwDcan:
 
     # -- discovery -------------------------------------------------------
     async def probe(self, addr: int) -> ModuleProbe:
-        name, verified = module_name(addr)
+        name, verified = self.table.name(addr)
         try:
             r = await self.client(addr, flow_control=False).tester_present()
         except TransportError as e:
@@ -87,10 +109,10 @@ class BmwDcan:
 
     async def scan(
         self,
-        addresses: Iterable[int] = QUICK_SCAN,
+        addresses: Iterable[int] | None = None,
         progress: Callable[[int, int, ModuleProbe], None] | None = None,
     ) -> list[ModuleProbe]:
-        addrs = list(addresses)
+        addrs = list(self.table.quick_scan if addresses is None else addresses)
         out = []
         try:
             for i, a in enumerate(addrs):
@@ -105,7 +127,7 @@ class BmwDcan:
     # -- fault memory ----------------------------------------------------
     async def read_dtcs(self, addr: int) -> ModuleDtcs:
         """Try UDS 0x19 02 first, fall back to KWP2000 0x18 (E-series DME/CAS etc.)."""
-        name, verified = module_name(addr)
+        name, verified = self.table.name(addr)
         res = ModuleDtcs(addr, name, verified, "?")
         c = self.client(addr)
         try:
