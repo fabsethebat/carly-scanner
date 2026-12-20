@@ -2,8 +2,9 @@
 
 ## SUMMARY (read this first)
 
-**Status:** Phases 1 + 2 built, 3 debugging rounds completed. **155 tests pass**,
-ruff + mypy clean. Nothing has been run against a real adapter (as agreed).
+**Status:** Phases 1 + 2 built, 3 debugging rounds completed, then the BMW hardening pass
+(see the log at the end). **194 tests pass**, ruff + mypy clean. Nothing has been run against
+a real adapter (as agreed).
 
 **Start:** from the repository checkout (`cd carly-scanner`, see the README's Installation
 section): `.venv/bin/python -m carly_scanner` (mock) — see the README for `--ble`. Recommended first test in the car, in this order:
@@ -183,3 +184,12 @@ Tests: 155 green. ruff + mypy clean.
   round 3 found 1 safety bypass + 4 BLE hardenings. A final pass found only
   CLI validation of `--protocol`. Stopped here to avoid rewriting code that works.
 - Final: 155 tests green (run repeatedly, no flakiness), ruff + mypy clean.
+
+### BMW hardening pass (2026-12-20)
+- Plain `pytest` works (RealLikeMock is a fixture now).
+- Addressing-aware guard in `Session.command()`: no diagnostic payload under a 0x6xx (or
+  unknown) header without `ATCEA`; the adapter-state cache follows every AT command and is
+  reset by ATZ/ATWS/ATD.
+- Per-generation module tables (E 03/2007+, F; G = warning only), `--chassis auto|e|f|g`,
+  pre-2007 K-line warning, per-module summary line, F-series mock car.
+- README: "Supported BMWs" + first-real-test checklist.

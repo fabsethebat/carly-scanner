@@ -2,7 +2,7 @@
 
 ![Python](https://img.shields.io/badge/python-3.11%2B-blue)
 ![License](https://img.shields.io/badge/license-MIT-green)
-![Tests](https://img.shields.io/badge/tests-155%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-194%20passing-brightgreen)
 ![Mode](https://img.shields.io/badge/mode-read--only-orange)
 
 A **read-only** OBD-II + BMW D-CAN diagnostic tool with a terminal UI, for
@@ -22,7 +22,9 @@ simulated BMW E87) is the default, and the whole test suite runs against it.
 - [Features](#features)
 - [Requirements](#requirements)
 - [Installation](#installation)
+- [Supported BMWs](#supported-bmws)
 - [Quick start](#quick-start)
+- [First real test (checklist)](#first-real-test-checklist)
 - [Command-line reference](#command-line-reference)
 - [Terminal UI](#terminal-ui)
 - [BMW D-CAN (phase 2) — UNVERIFIED](#bmw-d-can-phase-2--unverified)
@@ -48,8 +50,9 @@ simulated BMW E87) is the default, and the whole test suite runs against it.
 - Readiness monitors (spark + diesel), freeze frame (mode 02), vehicle info (VIN, CALID, ECU names)
 - Clear trouble codes (mode 04) — guarded, always confirmed, see [Safety](#safety-model-read-only)
 
-**BMW E-series D-CAN (experimental)**
-- Module discovery (quick scan of 9 candidates or full scan 0x00–0x7F)
+**BMW D-CAN (experimental) — E-series 03/2007+, F-series**
+- Per-generation module tables (`--chassis auto|e|f`), model year read from the VIN
+- Module discovery (quick scan of the table's candidates or full scan 0x00–0x7F)
 - Per-module fault memory via UDS 0x19, with KWP2000 0x18 fallback
 - Everything BMW-specific is clearly marked **UNVERIFIED**
 
@@ -86,6 +89,24 @@ python -m venv .venv && .venv/bin/pip install -e ".[dev,serial]"
 
 This also installs a `carly-scanner` console script.
 
+## Supported BMWs
+
+The scope is BMW only. What works depends on the chassis generation and on when the car was
+built, because the OBD socket wiring changed over time.
+
+| Car | Status | What you get |
+|---|---|---|
+| **E-series, built 03/2007 or later** (E8x/E9x/E6x/E7x …) | **Target** | Engine OBD-II + BMW module scan and fault memory over D-CAN |
+| **F-series** | Expected to work, **unverified** | Engine OBD-II + module scan (UDS) — use `--chassis f` for F-series labels |
+| **E-series, built before 03/2007** | Engine OBD-II only | Modules are on K-line (DS2/KWP), which a stock ELM327/Carly adapter can't reach. K-line is not attempted; a warning is shown in the TUI and in `dump` |
+| **G-series** | Limited | Generic OBD-II runs. Module diagnostics are mainly over DoIP (Ethernet) → module access is expected to be limited or absent. No G-series implementation |
+
+`--chassis auto` (the default) only reads the model-year character (VIN position 10) to tell
+you what to expect. It does not guess the chassis beyond that: if the model year doesn't make
+the generation clear (anything from model year 2009 on, or an unreadable VIN), the E-series
+table is used and the console says so. The tables only change module **labels** and the
+**quick-scan list** — the full scan (0x00–0x7F) finds modules regardless.
+
 ## Quick start
 
 ```bash
@@ -108,6 +129,21 @@ This also installs a `carly-scanner` console script.
 # Speed benchmark (mock only)
 .venv/bin/python -m carly_scanner bench
 ```
+
+## First real test (checklist)
+
+Run these in order. Nothing here writes to the car; stop at the first step that fails and
+keep its output.
+
+- [ ] Ignition ON, adapter in the OBD socket, Carly app closed on the phone (see below)
+- [ ] `.venv/bin/python -m carly_scanner scan-ble` — the adapter shows up (note its address)
+- [ ] `.venv/bin/python -m carly_scanner dump --ble` — VIN, live PIDs and DTCs come back;
+      check the **Chassis** lines (model year, warnings)
+- [ ] `.venv/bin/python -m carly_scanner dump --ble --bmw` — the BMW module list and summary
+      (add `--chassis f` on an F-series)
+- [ ] Save the session log: the path is printed at the end of `dump`
+      (`~/.local/share/carly_scanner/sessions/*.jsonl`); copy it together with the terminal
+      output before running anything else
 
 ### Before the first test in the car
 
@@ -170,10 +206,13 @@ with a red ✖.
 
 ## BMW D-CAN (phase 2) — UNVERIFIED
 
-The **4 BMW** tab (or `dump --bmw`) addresses the E-series D-CAN modules: tester 0x6F1,
-module address as ISO-TP extended address (`ATCEA`), responses on 0x600+address.
+The **4 BMW** tab (or `dump --bmw`) addresses the D-CAN modules (E-series 03/2007+, F-series):
+tester 0x6F1, module address as ISO-TP extended address (`ATCEA`), responses on 0x600+address.
+See [Supported BMWs](#supported-bmws) for which cars this applies to.
 
-- `s` quick scan (9 candidate addresses) · `S` full scan 0x00–0x7F · `m` read fault memory
+- `s` quick scan (the chassis table's candidates) · `S` full scan 0x00–0x7F · `m` read fault memory
+- After `m`, the module table shows one summary line per module: address, label, dialect
+  (UDS 0x19 / KWP 0x18), number of DTCs, error if any. `dump --bmw` prints the same summary.
 - Trouble codes are read with UDS 0x19 02, with fallback to KWP2000 0x18 (older E-series modules).
 - **Everything BMW-specific is marked UNVERIFIED**: module names, addresses, KWP status bits.
   BMW trouble codes are shown only as hex + raw bytes — the program has no BMW fault texts.
@@ -271,7 +310,7 @@ See [`PROGRESS.md`](PROGRESS.md) for the full build and debugging log.
 
 - ✅ Phase 1: generic OBD-II, TUI, logs, safety guard — done
 - ✅ Phase 2: BMW D-CAN module scan + fault memory — done, **unverified on a real car**
-- ⏳ First real-car test (`scan-ble` → `dump --ble` → `dump --ble --bmw` → TUI)
+- ⏳ First real-car test — see the [checklist](#first-real-test-checklist)
 - ⏳ Verify module names/addresses and move them to `VERIFIED`
 - 💡 UDS 0x22 DID reading — only for DIDs that can be verified
 
