@@ -74,7 +74,7 @@ simulated BMW E87) is the default, and the whole test suite runs against it.
 ## Installation
 
 ```bash
-git clone https://github.com/<your-user>/carly-scanner.git
+git clone https://github.com/fabsethebat/carly-scanner.git
 cd carly-scanner
 
 # with uv
