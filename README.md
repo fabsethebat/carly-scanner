@@ -1,144 +1,277 @@
 # Carly Scanner
 
-Read-only OBD-II + BMW D-CAN diagnoseprogram (Textual TUI) til ELM327-kompatible
-adaptere — primært **Carly Universal** over Bluetooth LE, men også serielle
-(USB / rfcomm) og WiFi ELM327-kloner. Bygget og testet mod en simuleret adapter
-(mock) så alt kan køres uden bil.
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Tests](https://img.shields.io/badge/tests-155%20passing-brightgreen)
+![Mode](https://img.shields.io/badge/mode-read--only-orange)
+
+A **read-only** OBD-II + BMW D-CAN diagnostic tool with a terminal UI, for
+ELM327-compatible adapters — primarily the **Carly Universal** over Bluetooth LE, but also
+serial (USB / rfcomm) and WiFi ELM327 clones.
+
+Everything can be run without a car: a built-in simulated adapter (mock ELM327 v1.4 +
+simulated BMW E87) is the default, and the whole test suite runs against it.
+
+> **Not affiliated with Carly or BMW.** "Carly" refers only to the third-party
+> adapter hardware this tool can talk to. No proprietary BMW data files or GPL code are included.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Quick start](#quick-start)
+- [Command-line reference](#command-line-reference)
+- [Terminal UI](#terminal-ui)
+- [BMW D-CAN (phase 2) — UNVERIFIED](#bmw-d-can-phase-2--unverified)
+- [Safety model (read-only)](#safety-model-read-only)
+- [Performance](#performance)
+- [Session logs](#session-logs)
+- [Troubleshooting](#troubleshooting)
+- [Architecture](#architecture)
+- [Development](#development)
+- [Project status & roadmap](#project-status--roadmap)
+- [Disclaimer](#disclaimer)
+- [License](#license)
+
+---
+
+## Features
+
+**Generic OBD-II (any car, 2001+ petrol / 2004+ diesel in the EU)**
+- Live data: ~100 mode 01 PIDs with SAE J1979 formulas and units, gauges for the key values
+- Trouble codes: stored (03), pending (07) and permanent (0A), with a built-in dictionary
+  of 136 well-established generic SAE J2012 codes — unknown codes are shown as "unknown",
+  never guessed
+- Readiness monitors (spark + diesel), freeze frame (mode 02), vehicle info (VIN, CALID, ECU names)
+- Clear trouble codes (mode 04) — guarded, always confirmed, see [Safety](#safety-model-read-only)
+
+**BMW E-series D-CAN (experimental)**
+- Module discovery (quick scan of 9 candidates or full scan 0x00–0x7F)
+- Per-module fault memory via UDS 0x19, with KWP2000 0x18 fallback
+- Everything BMW-specific is clearly marked **UNVERIFIED**
+
+**Adapters / transports**
+- Carly Universal over **Bluetooth LE** (service 0xFFE0 / characteristic 0xFFE1, no pairing)
+- Serial ELM327 (`/dev/rfcomm0`, `/dev/ttyUSB0`, …)
+- WiFi ELM327 over TCP
+- Built-in **mock** adapter + simulated car
+
+**Tooling**
+- Textual TUI with an always-visible raw console showing every byte sent and received
+- Headless `dump` report for quick tests in the car
+- JSONL session logs with a built-in log browser
+- Speed benchmark (`bench`)
+
+## Requirements
+
+- Python **3.11+**
+- Linux with BlueZ for BLE (`bluetoothctl`); serial/TCP/mock work anywhere Python does
+- Optional: `pyserial` for serial adapters (installed by the `serial` extra)
 
 ## Installation
 
 ```bash
-cd ~/Work/carly
+git clone https://github.com/<your-user>/carly-scanner.git
+cd carly-scanner
+
+# with uv
 uv venv .venv && uv pip install --python .venv/bin/python -e ".[dev,serial]"
-# eller: python -m venv .venv && .venv/bin/pip install -e ".[dev,serial]"
+
+# or with plain pip
+python -m venv .venv && .venv/bin/pip install -e ".[dev,serial]"
 ```
 
-## Start
+This also installs a `carly-scanner` console script.
+
+## Quick start
 
 ```bash
-# MOCK (standard, sikker): simuleret ELM327 v1.4 + simuleret E87
+# MOCK (default, safe): simulated ELM327 v1.4 + simulated E87
 .venv/bin/python -m carly_scanner
 
-# RIGTIG Carly-adapter over BLE (auto-scan efter 0xFFE0 / "Carly"-navn)
+# REAL Carly adapter over BLE (auto-scans for 0xFFE0 / "Carly" name)
 .venv/bin/python -m carly_scanner --ble
-.venv/bin/python -m carly_scanner --ble AA:BB:CC:DD:EE:FF    # fast adresse
-.venv/bin/python -m carly_scanner scan-ble                   # list adaptere i nærheden
+.venv/bin/python -m carly_scanner --ble AA:BB:CC:DD:EE:FF    # fixed address
+.venv/bin/python -m carly_scanner scan-ble                   # list nearby adapters
 
-# Andre ELM327-adaptere
+# Other ELM327 adapters
 .venv/bin/python -m carly_scanner --serial /dev/rfcomm0
 .venv/bin/python -m carly_scanner --tcp 192.168.0.10:35000
 
-# Headless rapport (ingen TUI) — godt til første test i bilen
+# Headless report (no TUI) — good for the first test in the car
 .venv/bin/python -m carly_scanner dump --ble
-.venv/bin/python -m carly_scanner dump --ble --bmw          # + BMW-modulscan
+.venv/bin/python -m carly_scanner dump --ble --bmw          # + BMW module scan
 
-# Hastigheds-benchmark (kun mock)
+# Speed benchmark (mock only)
 .venv/bin/python -m carly_scanner bench
 ```
 
-Vigtige flag:
+### Before the first test in the car
 
-| Flag | Betydning |
+1. Ignition ON (engine may be running). Adapter in the OBD socket, LED lit.
+2. Bluetooth on on the PC (`bluetoothctl power on`). BLE requires **no pairing**.
+3. Close the Carly app on your phone — the adapter only accepts one connection at a time.
+4. Run `scan-ble`, then `dump --ble`, then the TUI.
+
+## Command-line reference
+
+```
+python -m carly_scanner [tui|dump|scan-ble|bench] [transport] [options]
+```
+
+| Command | What it does |
 |---|---|
-| `--protocol 6` | ELM-protokol (standard 6 = ISO 15765-4 CAN 11-bit 500k, som E87). `auto` = ATSP0 |
-| `--allow-clear-dtc` | Tillad OBD mode 04 (ryd fejlkoder) mod **rigtig** bil. Uden flaget blokeres 04 altid mod rigtig hardware. Der vises altid en bekræftelsesdialog. |
-| `--log-dir DIR` | Hvor sessionslogs gemmes (standard `~/.local/share/carly_scanner/sessions`) |
-| `--no-log` | Gem ingen sessionslogs |
-| `--mock-latency S` | Mock: simuleret rundtur pr. forespørgsel |
+| `tui` (default) | Start the terminal UI |
+| `dump` | Print a headless report: adapter info, VIN, live PIDs, DTCs, readiness, freeze frames |
+| `scan-ble` | Scan 6 s for BLE adapters and list address, name and RSSI |
+| `bench` | Run the live-data speed benchmark against the mock |
 
-### Før første test i bilen
-
-1. Tænding ON (motor kan køre). Adapteren i OBD-stikket, LED tændt.
-2. Bluetooth tændt på PC'en (`bluetoothctl power on`). BLE kræver **ingen parring**.
-3. Luk Carly-appen på telefonen — adapteren tager kun én forbindelse ad gangen.
-4. Kør `python -m carly_scanner scan-ble`, derefter `dump --ble`, derefter TUI'en.
-
-## TUI
-
-| Tast | Funktion |
+| Transport (pick one) | Meaning |
 |---|---|
-| `1`–`5` | Faner: Live · Fejlkoder · Køretøj · BMW · Logs |
-| `r` | Læs fejlkoder (stored/pending/permanent), readiness og freeze frame |
-| `c` | Ryd fejlkoder (bekræftelse; blokeret mod rigtig bil uden `--allow-clear-dtc`) |
-| `p` | Pause/start live-data |
-| `F2` | Rå-konsol: normal → stor → skjult |
-| `F3` | Vis/skjul live-polling i rå-konsollen |
-| `ctrl+l` / `ctrl+r` | Ryd konsol / genforbind |
-| `q` | Afslut |
+| `--mock` | Simulated adapter + car (default) |
+| `--ble [ADDRESS]` | Carly BLE adapter; omit the address to auto-scan |
+| `--serial PORT` | Serial ELM327 (`--baud`, default 38400) |
+| `--tcp HOST[:PORT]` | WiFi ELM327 (default port 35000) |
 
-Rå-konsollen nederst viser **hver** kommando sendt (→) og svaret (←) med
-latenstid. Blokerede kommandoer vises med rødt ✖.
-
-## BMW (fase 2) — UVERIFICERET
-
-Fanen **4 BMW** (eller `dump --bmw`) adresserer E-seriens D-CAN-moduler: tester 0x6F1,
-modul-adresse som ISO-TP extended address (`ATCEA`), svar på 0x600+adresse.
-
-- `s` hurtig-scan (9 kandidat-adresser) · `S` fuld scan 0x00–0x7F · `m` læs fejlhukommelse
-- Fejlkoder læses med UDS 0x19 02, med fallback til KWP2000 0x18 (ældre E-moduler).
-- **Alt BMW-specifikt er markeret UVERIFICERET**: modulnavne, adresser, KWP-statusbits.
-  BMW-fejlkoder vises kun som hex + rå bytes — programmet har ingen BMW-fejltekster.
-- D-CAN findes på OBD-stikket fra **03/2007**. Svarer ingen moduler på en ældre E87, er
-  det sandsynligvis årsagen (generisk OBD virker stadig).
-- Service/CBS-reset, kodning m.m. er **ikke implementeret** (kræver writes).
-
-Bekræft et modulnavn ved at sammenligne med et kendt værktøj, og flyt det så fra
-`CANDIDATES` til `VERIFIED` i `carly_scanner/profiles/bmw/modules.py`.
-
-## Hastighed
-
-`python -m carly_scanner bench` (mock, 30 ms rundtur, 12 PIDs): naiv polling 1,0 Hz →
-batching 6,2 Hz → batching + kalibreret ELM-svartælle-ciffer 16,5 Hz.
-PID-support caches pr. ECU, og ATSH/ATCEA/ATCRA/flow-control-tilstand caches så der
-ikke sendes overflødige AT-kommandoer.
-
-## Fejlfinding
-
-| Symptom | Prøv |
+| Option | Meaning |
 |---|---|
-| `no Carly/ELM BLE adapter found` | Tænding på? Carly-appen lukket? `bluetoothctl power on`, `scan-ble` |
-| `BLE scan failed … bluetoothctl` | Bluetooth er slukket / bluetoothd kører ikke |
-| `NO DATA` på alt | Tænding ON; prøv `--protocol auto` |
-| Timeouts i konsollen | Kør `dump` og send rå-konsollen / sessionsloggen med |
-| BMW: 0 moduler | Bil før 03/2007 (ingen D-CAN), eller adapterens firmware håndterer ikke `ATCEA` |
+| `--protocol 6` | ELM protocol (default 6 = ISO 15765-4 CAN 11-bit 500k, like the E87). `auto` = ATSP0 |
+| `--allow-clear-dtc` | Allow OBD mode 04 (clear trouble codes) against a **real** car. Without it, 04 is always blocked against real hardware. A confirmation dialog is always shown. |
+| `--log-dir DIR` | Where session logs are saved (default `~/.local/share/carly_scanner/sessions`) |
+| `--no-log` | Don't save session logs |
+| `--bmw` | `dump` only: also scan BMW D-CAN modules |
+| `--mock-latency S` | Mock: simulated round trip per request (default 0.03) |
+| `--mock-tail S` | Mock: simulated ELM wait for extra ECUs (default 0.05) |
 
-Sessionslogs (JSONL) ligger i `~/.local/share/carly_scanner/sessions/` og kan browses i fanen **5 Logs**.
+## Terminal UI
 
-## Sikkerhed (read-only)
+| Key | Function |
+|---|---|
+| `1`–`5` | Tabs: Live · Trouble codes · Vehicle · BMW · Logs |
+| `r` | Read trouble codes (stored/pending/permanent), readiness and freeze frame |
+| `c` | Clear trouble codes (confirmation; blocked against a real car without `--allow-clear-dtc`) |
+| `p` | Pause/start live data |
+| `s` / `S` / `m` | BMW quick scan / full scan / read fault memory |
+| `F2` | Raw console: normal → large → hidden |
+| `F3` | Show/hide live polling in the raw console |
+| `ctrl+l` / `ctrl+r` | Clear console / reconnect |
+| `q` | Quit |
 
-Alt der sendes til adapteren går gennem `core/safety.py`, som er en **whitelist**:
+The status bar is color-coded (**MOCK** vs **REAL ADAPTER**) and shows ELM version, protocol,
+battery voltage, VIN, live polling rate and command latency. The raw console at the bottom
+shows **every** command sent (→) and response (←) with latency; blocked commands are shown
+with a red ✖.
 
-- Kun læse-services: OBD 01/02/03/06/07/09/0A, UDS 0x10 (kun default/extended
-  session), 0x19, 0x22, 0x3E; KWP2000 0x17/0x18/0x1A/0x21.
-- Alt andet afvises — bl.a. UDS 0x2E/0x27/0x31/0x11/0x14/0x28/0x2F/0x3B/0x34-37/0x85,
-  OBD 08, samt adapter-firmwarekommandoer (AT@BL, ATBLUS, AT HEALTH, ATPP, ATBRD, ATCAF0, ST/VT-udvidelser).
-- OBD 04 (ryd) kun mod mock, eller mod rigtig bil med `--allow-clear-dtc` + bekræftelse.
-- Efter en timeout sendes **aldrig** en tom CR (ELM327 gentager så forrige kommando).
+## BMW D-CAN (phase 2) — UNVERIFIED
 
-## Arkitektur
+The **4 BMW** tab (or `dump --bmw`) addresses the E-series D-CAN modules: tester 0x6F1,
+module address as ISO-TP extended address (`ATCEA`), responses on 0x600+address.
+
+- `s` quick scan (9 candidate addresses) · `S` full scan 0x00–0x7F · `m` read fault memory
+- Trouble codes are read with UDS 0x19 02, with fallback to KWP2000 0x18 (older E-series modules).
+- **Everything BMW-specific is marked UNVERIFIED**: module names, addresses, KWP status bits.
+  BMW trouble codes are shown only as hex + raw bytes — the program has no BMW fault texts.
+- D-CAN is on the OBD socket from **03/2007**. If no modules answer on an older E87, that
+  is most likely the reason (generic OBD still works).
+- Service/CBS reset, coding, coding backup and adaptation reset exist only as stubs and are
+  **not implemented** (they require writes).
+
+Confirm a module name by comparing with a known-good tool, then move it from
+`CANDIDATES` to `VERIFIED` in `carly_scanner/profiles/bmw/modules.py`.
+
+## Safety model (read-only)
+
+Everything sent to the adapter goes through `core/safety.py`, which is a **whitelist**:
+
+- Read services only: OBD 01/02/03/06/07/09/0A, UDS 0x10 (default/extended
+  session only), 0x19, 0x22, 0x3E; KWP2000 0x17/0x18/0x1A/0x21.
+- Everything else is rejected — including UDS 0x2E/0x27/0x31/0x11/0x14/0x28/0x2F/0x3B/0x34-37/0x85,
+  OBD 08, and adapter firmware commands (AT@BL, ATBLUS, AT HEALTH, ATPP, ATBRD, ATCAF0, ST/VT extensions).
+- Control characters and multiple commands in one string are rejected (no CR/LF injection).
+- OBD 04 (clear) only against the mock, or against a real car with `--allow-clear-dtc` + confirmation.
+  A snapshot of the codes is written to the session log before clearing.
+- After a timeout, an empty CR is **never** sent (the ELM327 would repeat the previous command).
+
+## Performance
+
+`python -m carly_scanner bench` (mock: 30 ms round trip, 50 ms ELM tail wait, 12 PIDs):
+
+| Variant | ms/cycle | Hz | cmd/cycle |
+|---|---:|---:|---:|
+| Naive: 1 PID per request, no count digit | 964 | 1.0 | 12 |
+| Batch ≤6 PIDs, count digit on single-frame only | 161 | 6.2 | 2 |
+| Batch + calibrated count digit | 61 | 16.5 | 2 |
+
+PID support is cached per ECU, and ATSH/ATCEA/ATCRA/flow-control state is cached so no
+redundant AT commands are sent. Host CPU cost is ~0.7 ms/cycle; the bottleneck is purely
+bus/BLE round trips.
+
+## Session logs
+
+Each connection writes one JSON-lines file to `~/.local/share/carly_scanner/sessions/`
+(respects `XDG_DATA_HOME`). Record types: `session_start`, `vehicle_info`, `dtc_snapshot`,
+`freeze_frame`, `readiness`, `bmw_scan`, `bmw_dtcs`, `clear_dtc`, `note`, `session_end`.
+Logs can be browsed in the **5 Logs** tab.
+
+## Troubleshooting
+
+| Symptom | Try |
+|---|---|
+| `no Carly/ELM BLE adapter found` | Ignition on? Carly app closed? `bluetoothctl power on`, `scan-ble` |
+| `BLE scan failed … bluetoothctl` | Bluetooth is powered off / bluetoothd is not running |
+| `NO DATA` on everything | Ignition ON; try `--protocol auto` |
+| Timeouts in the console | Run `dump` and include the raw console / session log |
+| BMW: 0 modules | Car built before 03/2007 (no D-CAN), or the adapter firmware doesn't handle `ATCEA` |
+
+## Architecture
 
 ```
 carly_scanner/
-  core/transport/   base (Transport + '>'-framing), carly_ble, generic_elm (serial/TCP), mock_elm
-  core/safety.py    kommando-whitelist (eneste vej ud til adapteren)
-  core/isotp.py     ELM-svarparser + ISO-TP-reassembly pr. CAN-ID (headers on/off, 11/29-bit, ext. addr.)
-  core/session.py   init, protokol-detektion, serialiseret kommando-kø, rå-log, ATSH/ATCEA-cache
-  core/obd2.py      modes 01-0A, PID-tabel m. formler/enheder, readiness, freeze frame, VIN, DTC
-  core/uds.py       UDS/KWP2000 read-only klient (fase 2)
-  core/logstore.py  JSONL-sessionslogs
-  data/             generisk DTC-ordbog
-  profiles/bmw/     BMW D-CAN adressering, modulscan, multi-modul DTC, stubs (fase 2)
-  scanner.py        controller (bruges af både TUI og headless CLI)
+  core/transport/   base (Transport + '>' framing), carly_ble, generic_elm (serial/TCP), mock_elm
+  core/safety.py    command whitelist (the only path out to the adapter)
+  core/isotp.py     ELM response parser + ISO-TP reassembly per CAN ID (headers on/off, 11/29-bit, ext. addr.)
+  core/session.py   init, protocol detection, serialized command queue, raw log, ATSH/ATCEA cache
+  core/obd2.py      modes 01-0A, PID table with formulas/units, readiness, freeze frame, VIN, DTC
+  core/uds.py       UDS/KWP2000 read-only client (phase 2)
+  core/logstore.py  JSONL session logs
+  data/             generic DTC dictionary
+  profiles/bmw/     BMW D-CAN addressing, module scan, multi-module DTC, stubs (phase 2)
+  scanner.py        controller (used by both the TUI and the headless CLI)
   ui/               Textual TUI
-tests/              mock-baserede tests (pytest)
+tests/              mock-based tests (pytest)
 ```
 
-## Udvikling
+Layering: `profiles/bmw` (job level) → `core/uds.py` / `core/obd2.py` (services) →
+`Session` (queue, caching, safety) → `Transport` (bytes).
+
+## Development
 
 ```bash
 .venv/bin/python -m pytest -q
-.venv/bin/ruff check carly_scanner tests && .venv/bin/mypy carly_scanner
+.venv/bin/ruff check carly_scanner tests && .venv/bin/ruff format --check carly_scanner tests
+.venv/bin/mypy carly_scanner
 ```
 
-Licens: MIT (se `LICENSE`). Ingen BMW-proprietære datafiler (SGBD/SP-DATEN) og
-ingen GPL-kode er inkluderet.
+All tests run against the mock adapter and a fake Bleak GATT client — no hardware needed.
+See [`PROGRESS.md`](PROGRESS.md) for the full build and debugging log.
+
+## Project status & roadmap
+
+- ✅ Phase 1: generic OBD-II, TUI, logs, safety guard — done
+- ✅ Phase 2: BMW D-CAN module scan + fault memory — done, **unverified on a real car**
+- ⏳ First real-car test (`scan-ble` → `dump --ble` → `dump --ble --bmw` → TUI)
+- ⏳ Verify module names/addresses and move them to `VERIFIED`
+- 💡 UDS 0x22 DID reading — only for DIDs that can be verified
+
+## Disclaimer
+
+This software talks to your car's control units. It is designed to be read-only, but you use
+it at your own risk. Clearing trouble codes resets readiness monitors and may affect your
+vehicle's inspection status. Not affiliated with, endorsed by or connected to Carly or BMW.
+
+## License
+
+MIT — see [`LICENSE`](LICENSE).

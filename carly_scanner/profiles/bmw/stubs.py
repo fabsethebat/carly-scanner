@@ -7,7 +7,7 @@ planned and why it is unavailable.
 
 from __future__ import annotations
 
-NOT_IMPLEMENTED = "IKKE IMPLEMENTERET — kræver test + backup"
+NOT_IMPLEMENTED = "NOT IMPLEMENTED — requires testing + backup"
 
 
 class NotImplementedWrite(NotImplementedError):
@@ -15,10 +15,10 @@ class NotImplementedWrite(NotImplementedError):
 
 
 STUBS = {
-    "cbs_reset": "Service/CBS-reset (olie, bremser, mikrofilter …)",
-    "coding_write": "Kodning (skriv FA/VO/kodedata)",
-    "coding_backup": "Backup af kodedata (læsning — kræver BMW-data for at fortolke)",
-    "adaptation_reset": "Nulstil adaptioner",
+    "cbs_reset": "Service/CBS reset (oil, brakes, microfilter …)",
+    "coding_write": "Coding (write FA/VO/coding data)",
+    "coding_backup": "Coding data backup (read — requires BMW data to interpret)",
+    "adaptation_reset": "Reset adaptations",
 }
 
 

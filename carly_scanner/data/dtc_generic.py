@@ -2,7 +2,7 @@
 
 Curated deliberately small: only well-established generic codes whose
 standard wording is widely documented are included. Anything not listed is
-shown as the code + "ukendt" — no meaning is ever guessed. Manufacturer
+shown as the code + "unknown" — no meaning is ever guessed. Manufacturer
 specific ranges (P1xxx, P3xxx, B1/C1/U1…) are never looked up here.
 """
 
@@ -138,11 +138,11 @@ def is_generic(code: str) -> bool:
 
 
 def describe(code: str) -> tuple[str, bool]:
-    """Return ``(text, known)``. Unknown codes return 'ukendt' — never a guess."""
+    """Return ``(text, known)``. Unknown codes return 'unknown' — never a guess."""
     code = code.upper()
     if code in GENERIC_DTCS:
         return GENERIC_DTCS[code], True
     system = SYSTEMS.get(code[:1], "?")
     if is_generic(code):
-        return f"ukendt (generisk {system}-kode, ikke i indbygget ordbog)", False
-    return f"ukendt (producent-specifik {system}-kode)", False
+        return f"unknown (generic {system} code, not in built-in dictionary)", False
+    return f"unknown (manufacturer-specific {system} code)", False

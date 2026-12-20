@@ -22,7 +22,7 @@ class ConfirmClearScreen(ModalScreen[bool]):
     #dlg Button { margin-left: 2; }
     """
 
-    BINDINGS = [("escape", "cancel", "Annullér")]
+    BINDINGS = [("escape", "cancel", "Cancel")]
 
     def __init__(self, *, mock: bool, count: int) -> None:
         super().__init__()
@@ -30,20 +30,20 @@ class ConfirmClearScreen(ModalScreen[bool]):
         self.count = count
 
     def compose(self) -> ComposeResult:
-        target = "MOCK-adapteren (simuleret bil)" if self.mock else "den RIGTIGE bil"
+        target = "the MOCK adapter (simulated car)" if self.mock else "the REAL car"
         with Vertical(id="dlg"):
-            yield Label("Ryd fejlkoder (OBD mode 04)?", classes="title")
+            yield Label("Clear trouble codes (OBD mode 04)?", classes="title")
             yield Static(
-                f"Sender mode 04 til {target}.\n\n"
-                f"• {self.count} kode(r) slettes fra motorstyringens fejlhukommelse\n"
-                "• Freeze frame og readiness-monitorer nulstilles (bilen skal køre\n"
-                "  en køre-cyklus før den er klar til syn igen)\n"
-                "• Permanente koder (0A) kan IKKE ryddes med mode 04\n\n"
-                "Et snapshot af koderne gemmes i sessionsloggen før sletning."
+                f"Sends mode 04 to {target}.\n\n"
+                f"• {self.count} code(s) will be erased from the engine ECU's fault memory\n"
+                "• Freeze frame and readiness monitors are reset (the car must complete\n"
+                "  a drive cycle before it is ready for inspection again)\n"
+                "• Permanent codes (0A) can NOT be cleared with mode 04\n\n"
+                "A snapshot of the codes is saved to the session log before clearing."
             )
             with Horizontal():
-                yield Button("Annullér", id="no", variant="primary")
-                yield Button("Ryd koder", id="yes", variant="error")
+                yield Button("Cancel", id="no", variant="primary")
+                yield Button("Clear codes", id="yes", variant="error")
 
     def on_mount(self) -> None:
         self.query_one("#no", Button).focus()
@@ -62,7 +62,7 @@ class MessageScreen(ModalScreen[None]):
     #msg .title { text-style: bold; margin-bottom: 1; }
     #msg Button { margin-top: 1; }
     """
-    BINDINGS = [("escape", "close", "Luk"), ("enter", "close", "Luk")]
+    BINDINGS = [("escape", "close", "Close"), ("enter", "close", "Close")]
 
     def __init__(self, title: str, body: str) -> None:
         super().__init__()

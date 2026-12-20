@@ -193,16 +193,16 @@ async def _dump(scanner: Scanner, *, bmw: bool) -> int:
 
 
 async def _dump_bmw(scanner: Scanner) -> None:
-    print("\nBMW D-CAN modules (names/addresses UVERIFICERET):")
+    print("\nBMW D-CAN modules (names/addresses UNVERIFIED):")
     for p in await scanner.bmw_scan():
-        mark = "SVARER" if p.present else "-"
+        mark = "ANSWER" if p.present else "-"
         print(f"  0x{p.addr:02X}  {mark:<6} {p.name:<44} {p.response}  {' | '.join(p.raw)}")
     for m in await scanner.bmw_read_dtcs():
         print(f"\n  0x{m.addr:02X} {m.name}  [{m.dialect}]  {m.error or ''}")
         for d in m.dtcs:
             print(
                 f"      {d.code_hex}  status {d.status:02X} ({d.status_text})  "
-                f"rå {d.raw.hex(' ').upper()}  — tekst UVERIFICERET"
+                f"raw {d.raw.hex(' ').upper()}  — text UNVERIFIED"
             )
         for r in m.raw:
-            print(f"      rå: {r}")
+            print(f"      raw: {r}")

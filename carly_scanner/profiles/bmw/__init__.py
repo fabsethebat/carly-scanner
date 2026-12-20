@@ -1,4 +1,4 @@
-"""BMW (E-series) D-CAN profile. Everything BMW-specific here is UVERIFICERET
+"""BMW (E-series) D-CAN profile. Everything BMW-specific here is UNVERIFIED
 until confirmed against the real car — see ``modules.py``."""
 
 from carly_scanner.profiles.bmw.dcan import BmwDcan, ModuleDtcs, ModuleProbe

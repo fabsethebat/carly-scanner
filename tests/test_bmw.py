@@ -35,12 +35,12 @@ def test_status_bits():
 def test_every_name_unverified_until_confirmed():
     for a in FULL_SCAN:
         name, verified = module_name(a)
-        assert not verified and "UVERIFICERET" in name
+        assert not verified and "UNVERIFIED" in name
 
 
 @pytest.mark.parametrize("fn", [stubs.cbs_reset, stubs.coding_write, stubs.adaptation_reset])
 def test_write_stubs_refuse(fn):
-    with pytest.raises(stubs.NotImplementedWrite, match="IKKE IMPLEMENTERET"):
+    with pytest.raises(stubs.NotImplementedWrite, match="NOT IMPLEMENTED"):
         fn()
 
 
@@ -101,4 +101,4 @@ async def test_scanner_bmw_logs(tmp_path):
     assert len(mods) == 5
     await sc.close()
     text = next(tmp_path.glob("*.jsonl")).read_text()
-    assert '"bmw_scan"' in text and '"bmw_dtcs"' in text and "UVERIFICERET" in text
+    assert '"bmw_scan"' in text and '"bmw_dtcs"' in text and "UNVERIFIED" in text

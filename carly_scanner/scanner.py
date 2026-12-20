@@ -221,7 +221,7 @@ class Scanner:
         self._log("clear_dtc", mock=self.is_mock, positive_response=ok, after=after)
         return ok
 
-    # -- BMW D-CAN (UVERIFICERET) ------------------------------------------
+    # -- BMW D-CAN (UNVERIFIED) ------------------------------------------
     async def bmw_scan(
         self,
         *,
@@ -233,7 +233,7 @@ class Scanner:
         self._log(
             "bmw_scan",
             full=full,
-            note="modulnavne UVERIFICERET",
+            note="module names UNVERIFIED",
             present=[
                 {"addr": f"{p.addr:02X}", "name": p.name, "response": p.response, "raw": p.raw}
                 for p in self.bmw_modules
@@ -251,7 +251,7 @@ class Scanner:
         res = await self.bmw.read_all(addrs, progress)
         self._log(
             "bmw_dtcs",
-            note="BMW-fejlkoder vises som hex; tekster og statusbetydning UVERIFICERET",
+            note="BMW trouble codes shown as hex; texts and status meaning UNVERIFIED",
             modules=[
                 {
                     "addr": f"{m.addr:02X}",

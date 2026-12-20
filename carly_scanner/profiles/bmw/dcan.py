@@ -1,6 +1,6 @@
 """BMW D-CAN access through an ELM327.
 
-Addressing scheme (UVERIFICERET on the target car):
+Addressing scheme (UNVERIFIED on the target car):
   * tester sends on CAN id 0x6F1, first data byte = target module address
     (ISO 15765-2 *extended addressing*) → ``ATSH6F1`` + ``ATCEA<addr>``
   * module answers on 0x600 + addr, first data byte = 0xF1 (tester)
@@ -115,8 +115,8 @@ class BmwDcan:
                 res.dialect, res.dtcs = "UDS 0x19", dtcs
             else:
                 r2, dtcs2 = await c.read_dtcs_kwp()
-                res.raw += [f"18 02 FF 00 → {x}" for x in r2.raw] or [
-                    f"18 02 FF 00 → {r2.describe()}"
+                res.raw += [f"18 02 FF FF → {x}" for x in r2.raw] or [
+                    f"18 02 FF FF → {r2.describe()}"
                 ]
                 if r2.ok:
                     res.dialect, res.dtcs = "KWP 0x18", dtcs2

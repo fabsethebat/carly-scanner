@@ -90,9 +90,9 @@ def test_readiness_diesel():
 def test_describe_unknown_never_guessed():
     assert describe("P0171") == ("System Too Lean (Bank 1)", True)
     text, known = describe("P1A2B")
-    assert not known and text.startswith("ukendt")
+    assert not known and text.startswith("unknown")
     text, known = describe("P0999")
-    assert not known and text.startswith("ukendt")
+    assert not known and text.startswith("unknown")
 
 
 async def test_discover_and_cache(session):

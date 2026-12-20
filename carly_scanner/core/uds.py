@@ -156,8 +156,9 @@ class UdsClient:
 
     # -- KWP2000 ---------------------------------------------------------
     async def read_dtcs_kwp(self) -> tuple[UdsResponse, list[DtcRecord]]:
-        # 18 02 FF 00: ReadDTCByStatus, all statuses, all groups.
-        r = await self.request(b"\x18\x02\xff\x00")
+        # 18 02 FF FF: ReadDTCByStatus, all statuses, all groups. BMW E-series modules
+        # want group FFFF (verified on E87 D-CAN); the ISO 14230 form FF00 is rejected.
+        r = await self.request(b"\x18\x02\xff\xff")
         out: list[DtcRecord] = []
         if r.ok and len(r.data) >= 2:
             body = r.data[2:]  # after 58 <count>
@@ -165,7 +166,7 @@ class UdsClient:
                 rec = body[i : i + 3]
                 code = int.from_bytes(rec[:2], "big")
                 # KWP status bit meanings are manufacturer specific → raw only.
-                out.append(DtcRecord(code, 2, rec[2], "betydning UVERIFICERET", bytes(rec)))
+                out.append(DtcRecord(code, 2, rec[2], "meaning UNVERIFIED", bytes(rec)))
         return r, out
 
     async def read_ident_kwp(self, option: int = 0x80) -> UdsResponse:

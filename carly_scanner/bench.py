@@ -47,28 +47,28 @@ async def _measure(
         await fn(obd)
     dt = (time.perf_counter() - t0) / cycles
     reqs = (len(m.sent) - sent0) / cycles
-    print(f"  {name:<44} {dt * 1000:7.1f} ms/cyklus  {1 / dt:6.1f} Hz  {reqs:4.1f} kmd/cyklus")
+    print(f"  {name:<44} {dt * 1000:7.1f} ms/cycle  {1 / dt:6.1f} Hz  {reqs:4.1f} cmd/cycle")
     return dt, reqs
 
 
 async def run_bench(cycles: int = 10) -> int:
     print(
-        f"Live-cyklus med {len(PIDS)} PIDs, mock latency {LATENCY * 1000:.0f} ms, "
+        f"Live cycle with {len(PIDS)} PIDs, mock latency {LATENCY * 1000:.0f} ms, "
         f"ELM tail-wait {TAIL * 1000:.0f} ms\n"
     )
     s, obd, m = await _setup(LATENCY, TAIL)
-    base, _ = await _measure("naiv: 1 PID/forespørgsel, intet tælle-ciffer", _naive, obd, m, cycles)
+    base, _ = await _measure("naive: 1 PID/request, no count digit", _naive, obd, m, cycles)
 
     async def batched(o: Obd2) -> None:
         await o.read_pids(PIDS)
 
     obd.count_multiframe_ok = False
-    b1, _ = await _measure("batch ≤6 PIDs, ciffer kun på single-frame", batched, obd, m, cycles)
+    b1, _ = await _measure("batch ≤6 PIDs, digit on single-frame only", batched, obd, m, cycles)
     await obd.calibrate_count_digit()
     b2, _ = await _measure(
-        f"batch + kalibreret tælle-ciffer (ok={obd.count_multiframe_ok})", batched, obd, m, cycles
+        f"batch + calibrated count digit (ok={obd.count_multiframe_ok})", batched, obd, m, cycles
     )
-    print(f"\n  Speed-up: {base / b1:.1f}× (batch)   {base / b2:.1f}× (batch + ciffer)")
+    print(f"\n  Speed-up: {base / b1:.1f}× (batch)   {base / b2:.1f}× (batch + digit)")
     await s.close()
 
     # CPU cost of the host side (parse + decode), no simulated latency.
@@ -81,7 +81,7 @@ async def run_bench(cycles: int = 10) -> int:
         await obd.read_pids(PIDS)
     pr.disable()
     cpu = (time.perf_counter() - t0) / n
-    print(f"\nVært-CPU (mock uden latens): {cpu * 1000:.2f} ms pr. cyklus inkl. mock-emulering")
+    print(f"\nHost CPU (mock, no latency): {cpu * 1000:.2f} ms per cycle incl. mock emulation")
     out = io.StringIO()
     pstats.Stats(pr, stream=out).sort_stats("tottime").print_stats(8)
     print("\n".join(out.getvalue().splitlines()[:22]))

@@ -38,7 +38,7 @@ async def scan(timeout: float = 6.0) -> list[tuple[str, str, int | None]]:
         found = await BleakScanner.discover(timeout=timeout, return_adv=True)
     except Exception as e:  # BleakError, D-Bus errors when the adapter is powered off …
         raise TransportError(
-            f"BLE scan failed: {e} (Bluetooth slukket? prøv: bluetoothctl power on)"
+            f"BLE scan failed: {e} (Bluetooth powered off? try: bluetoothctl power on)"
         ) from e
     ranked: list[tuple[int, int, str, str, int | None]] = []
     for addr, (dev, adv) in found.items():
